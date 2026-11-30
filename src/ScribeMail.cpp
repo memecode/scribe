@@ -280,13 +280,12 @@ static void ScopeStylesToReply(LStringPipe &Out, const char *Styles)
 	if (!Store.Parse(Styles))
 		return;
 
-	LCss::SelArray *Body = Store.TypeMap.Find("body");
+	auto Body = Store.TypeMap.Find("body");
 	if (Body)
 	{
 		for (unsigned i=0; i<Body->Length(); i++)
 		{
-			LCss::Selector *Sel = (*Body)[i];
-			if (Sel)
+			if (auto Sel = (*Body)[i])
 			{
 				for (unsigned p=0; p<Sel->Parts.Length(); p++)
 				{
