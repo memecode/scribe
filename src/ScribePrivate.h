@@ -413,6 +413,10 @@ public:
 	ThingList(ScribeWnd *wnd);
 	~ThingList();
 
+	// True while an M_SCRIBE_ITEM_SELECT event is queued but not yet handled,
+	// so bulk selection changes post one event rather than one per item.
+	bool SelectEventPending = false;
+
 	const char *GetClass() override { return "ThingList"; }
 	LRect &GetClient(bool ClientSpace = true) override;
 

@@ -482,7 +482,11 @@ void ThingList::OnItemSelect(LArray<LListItem*> &Items)
 {
 	LList::OnItemSelect(Items);
 
-	App->PostEvent(M_SCRIBE_ITEM_SELECT, 0, 0);
+	if (!SelectEventPending)
+	{
+		SelectEventPending = true;
+		App->PostEvent(M_SCRIBE_ITEM_SELECT, 0, 0);
+	}
 }
 
 bool ThingList::OnKey(LKey &k)

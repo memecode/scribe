@@ -32,6 +32,7 @@
 
 #include "resdefs.h"
 #include "resource.h"
+#include "ColourSelectItem.h"
 
 #define COMBINE_OP_AND				0
 #define COMBINE_OP_OR				1
@@ -2085,7 +2086,11 @@ void FilterAction::Browse(ScribeWnd *App, LView *Parent)
 		case ACTION_MARK:
 		{
 			LSubMenu s;
+			#if defined(__GTK_H__) || WINDOWS
+			s.AppendCustom(new ColourSelectItem(LLoadString(IDS_MARK), 0, IDM_MARK_BASE, false, true));
+			#else
 			BuildMarkMenu(&s, MS_One, 0);
+			#endif
 
 			LMouse m;
 			if (!Parent->GetMouse(m, true))

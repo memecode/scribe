@@ -3904,6 +3904,8 @@ LMessage::Result ScribeWnd::OnEvent(LMessage *Msg)
 		}
 		case M_SCRIBE_ITEM_SELECT:
 		{
+			if (MailList)
+				MailList->SelectEventPending = false;
 			if (!MailList || !IsAttached())
 				break;
 
