@@ -59,6 +59,7 @@ class RemoteCalendarSourcePriv :
 	public LDataStoreI
 {
 	LString errCache;
+	std::atomic<bool> Cancelled{false};
 
 public:
 	RemoteCalendarSource *Source = NULL;
@@ -77,8 +78,9 @@ public:
 
 	RemoteCalendarSourcePriv(RemoteCalendarSource *src) :
 		Source(src),
-		LEventTargetThread("RemCalSrcPrv")
+		LEventTargetThread("RemCalSrcPrv", false)
 	{
+		Run();
 	}
 
 	~RemoteCalendarSourcePriv()
@@ -87,6 +89,9 @@ public:
 		for (auto c: Events)
 			c->DecRef();
 	}
+
+	bool IsCancelled() override { return Cancelled.load(); }
+	bool Cancel(bool b = true) override { Cancelled.store(b); return true; }
 
 	uint64 Size() override
 	{

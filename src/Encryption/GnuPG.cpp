@@ -64,6 +64,11 @@ Mime hierarchy:
 
 
 */
+#include <atomic>
+#include <deque>
+#include <memory>
+#include <mutex>
+
 #include "lgi/common/Lgi.h"
 #include "lgi/common/TextLabel.h"
 #include "lgi/common/Button.h"
@@ -172,15 +177,95 @@ class GpgConnectorPriv : public LEventTargetThread
 private:
 	KeyArr Keys;
 	uint64_t KeysTs = 0;
+	std::atomic<bool> Cancelled{false};
+	std::mutex JobsMutex;
+	std::deque<std::pair<GpgJob::JobType, std::unique_ptr<GpgJob>>> Jobs;
+	LThreadEvent JobsReady;
 
 public:	
-	GpgConnectorPriv() : LEventTargetThread("GpgConnectorPriv")
+	GpgConnectorPriv(bool start = true) : LEventTargetThread("GpgConnectorPriv", false)
 	{
+		if (start)
+			Run();
 	}
 
 	~GpgConnectorPriv() override
 	{
+		Cancel();
+		JobsReady.Signal();
 		EndThread();
+	}
+
+	bool IsCancelled() override { return Cancelled.load(); }
+	bool Cancel(bool b = true) override { Cancelled.store(b); return true; }
+
+	bool PostJob(GpgJob::JobType type, LAutoPtr<GpgJob> job)
+	{
+		std::lock_guard<std::mutex> lock(JobsMutex);
+		if (IsCancelled())
+		{
+			LgiTrace("%s:%i - Cannot queue GPG job during shutdown.\n", _FL);
+			return false;
+		}
+		Jobs.emplace_back(type, std::unique_ptr<GpgJob>(job.Release()));
+		if (JobsReady.Signal())
+			return true;
+		Jobs.pop_back();
+		LgiTrace("%s:%i - Unable to queue GPG job.\n", _FL);
+		return false;
+	}
+
+	#ifdef _DEBUG
+	static bool TestPendingJobs()
+	{
+		struct TestStream : LStringPipe
+		{
+			int &destroyed;
+			TestStream(int &count) : destroyed(count) {}
+			~TestStream() override { destroyed++; }
+		};
+
+		int destroyed = 0;
+		auto worker = new GpgConnectorPriv(false);
+		LAutoPtr<GpgJob> job(new GpgJob);
+		job->Msg.Reset(new TestStream(destroyed));
+		bool ok = worker->PostJob(GpgJob::JobDecrypt, job);
+		worker->Cancel();
+		worker->Run();
+		delete worker;
+		return ok && destroyed == 1;
+	}
+	#endif
+
+	int Main() override
+	{
+		while (!IsCancelled())
+		{
+			auto status = JobsReady.Wait(100);
+			if (status == LThreadEvent::WaitError)
+			{
+				LgiTrace("%s:%i - GPG worker wait failed.\n", _FL);
+				LSleep(100);
+				continue;
+			}
+
+			while (!IsCancelled())
+			{
+				GpgJob::JobType type;
+				std::unique_ptr<GpgJob> job;
+				{
+					std::lock_guard<std::mutex> lock(JobsMutex);
+					if (Jobs.empty())
+						break;
+					type = Jobs.front().first;
+					job = std::move(Jobs.front().second);
+					Jobs.pop_front();
+				}
+				LMessage msg(type, (LMessage::Param)job.get());
+				OnEvent(&msg);
+			}
+		}
+		return 0;
 	}
 	
 private:
@@ -630,12 +715,11 @@ private:
 	
 	LMessage::Result OnEvent(LMessage *Msg) override
 	{
+		auto j = (GpgJob*)Msg->A();
 		switch (Msg->Msg())
 		{
 			case GpgJob::JobGetKeys:
 			{
-				auto j = Msg->AutoA<GpgJob>();
-
 				if (Keys.Length() == 0)
 					GetKeys();
 				
@@ -661,13 +745,11 @@ private:
 			}
 			case GpgJob::JobCheckSig:
 			{
-				auto j = Msg->AutoA<GpgJob>();
 				CheckSignature(j->OwnerId, j->Msg, j->UserValue);
 				break;
 			}
 			case GpgJob::JobDecrypt:
 			{
-				auto j = Msg->AutoA<GpgJob>();
 				Decrypt(j);
 				break;
 			}
@@ -717,6 +799,13 @@ bool GpgConnector::IsInstalled()
 	return false;
 }
 
+#ifdef _DEBUG
+bool GpgConnector::TestPendingJobs()
+{
+	return GpgConnectorPriv::TestPendingJobs();
+}
+#endif
+
 GpgConnector::GpgConnector()
 {
 	d = new GpgConnectorPriv;
@@ -742,7 +831,7 @@ bool GpgConnector::GetKeyInfo(LViewI *Target, LString::Array &Emails)
 	j->Emails.Reset(new LString::Array(Emails));
 	j->OwnerId = Target->AddDispatch();
 		
-	return d->PostObject(d->GetHandle(), GpgJob::JobGetKeys, j);
+	return d->PostJob(GpgJob::JobGetKeys, j);
 }
 
 bool GpgConnector::CheckSignature(LViewI *Target, LAutoStreamI Rfc822Msg, LMessage::Param UserVal)
@@ -761,7 +850,7 @@ bool GpgConnector::CheckSignature(LViewI *Target, LAutoStreamI Rfc822Msg, LMessa
 	j->Msg = Rfc822Msg;
 	j->UserValue = UserVal;
 
-	return d->PostObject(d->GetHandle(), GpgJob::JobCheckSig, j);
+	return d->PostJob(GpgJob::JobCheckSig, j);
 }
 
 bool GpgConnector::Decrypt(LViewI *Target, LAutoStreamI Data, LMessage::Param UserVal)
@@ -780,7 +869,7 @@ bool GpgConnector::Decrypt(LViewI *Target, LAutoStreamI Data, LMessage::Param Us
 	j->Msg = Data;
 	j->UserValue = UserVal;
 
-	return d->PostObject(d->GetHandle(), GpgJob::JobDecrypt, j);
+	return d->PostJob(GpgJob::JobDecrypt, j);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////

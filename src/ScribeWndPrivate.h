@@ -145,6 +145,9 @@ public:
 	int NextScriptUid = 1000;
 	LAutoPtr<LScriptUi> ScriptToolbar;
 	LArray<LScriptCallback*> OnSecondTimerCallbacks;
+	std::shared_ptr<int> ScriptDownloadLifetime = std::make_shared<int>(0);
+	LArray<ScriptDownloadContentThread*> ScriptDownloads;
+	void ReapScriptDownloads(bool shutdown = false);
 
 	// Encryption
 	LAutoPtr<GpgConnector> GpgInst; 

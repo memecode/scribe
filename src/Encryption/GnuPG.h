@@ -28,6 +28,9 @@ class GpgConnector
 
 public:
 	static bool IsInstalled();
+	#ifdef _DEBUG
+	static bool TestPendingJobs();
+	#endif
 
 	GpgConnector();
 	~GpgConnector();

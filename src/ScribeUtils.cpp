@@ -1,6 +1,7 @@
 #include "Scribe.h"
 
 #include <memory>
+#include <system_error>
 
 #include "lgi/common/Http.h"
 #include "lgi/common/DocView.h"
@@ -2057,16 +2058,39 @@ bool SearchHtml(LVariant *ReturnValue, const char *Html, const char *SearchExp, 
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////
-ScriptDownloadContentThread::ScriptDownloadContentThread(ScribeWnd *app, LString uri, LString callbackName, LVariant *userData) :
-	LThread("ScriptDownloadContentThread"),
-	App(app)
+ScriptDownloadContentThread::ScriptDownloadContentThread(ScribeWnd *app, std::weak_ptr<int> lifetime, LString uri, LString callbackName, LVariant *userData) :
+	App(app),
+	Lifetime(std::move(lifetime))
 {
 	Uri = uri;
 	CallbackName = callbackName;
 	if (userData)
 		UserData = *userData;
-	DeleteOnExit = true;
-	Run();
+}
+
+ScriptDownloadContentThread::~ScriptDownloadContentThread()
+{
+	Cancel();
+	if (Worker.joinable())
+		Worker.join();
+}
+
+bool ScriptDownloadContentThread::Start()
+{
+	try
+	{
+		Worker = std::thread([this]()
+		{
+			Main();
+			Finished.store(true);
+		});
+	}
+	catch (const std::system_error &err)
+	{
+		LgiTrace("%s:%i - Unable to start script download: %s\n", _FL, err.what());
+		return false;
+	}
+	return true;
 }
 
 int ScriptDownloadContentThread::Main()
@@ -2105,8 +2129,11 @@ int ScriptDownloadContentThread::Main()
 	response->UserData = UserData;
 
 	auto app = App;
-	if (!app->RunCallback([app, response]()
+	auto lifetime = Lifetime;
+	if (!app->RunCallback([app, response, lifetime]()
 		{
+			if (lifetime.expired())
+				return;
 			auto Cb = app->GetCallback(response->CallbackName);
 			if (!Cb.Func)
 			{

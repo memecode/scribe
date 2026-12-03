@@ -1,6 +1,10 @@
 #ifndef _SCRIBE_UTILS_H_
 #define _SCRIBE_UTILS_H_
 
+#include <atomic>
+#include <memory>
+#include <thread>
+
 #include "lgi/common/DateTime.h"
 #include "lgi/common/Variant.h"
 #include "lgi/common/DocView.h"
@@ -253,9 +257,13 @@ public:
 	bool CallMethod(const char *MethodName, LScriptArguments &Args) override;
 };
 
-class ScriptDownloadContentThread : public LThread, public LCancel
+class ScriptDownloadContentThread : public LCancel
 {
 	ScribeWnd *App;
+	std::weak_ptr<int> Lifetime;
+	std::thread Worker;
+	std::atomic<bool> Cancelled{false};
+	std::atomic<bool> Finished{false};
 	LString Uri;
 	LString CallbackName;
 	LStringPipe Out;
@@ -263,7 +271,12 @@ class ScriptDownloadContentThread : public LThread, public LCancel
 	LVariant UserData;
 
 public:
-	ScriptDownloadContentThread(ScribeWnd *App, LString Uri, LString CallbackName, LVariant *userData = NULL);	
+	ScriptDownloadContentThread(ScribeWnd *App, std::weak_ptr<int> lifetime, LString Uri, LString CallbackName, LVariant *userData = NULL);
+	~ScriptDownloadContentThread();
+	bool Start();
+	bool IsFinished() const { return Finished.load(); }
+	bool IsCancelled() override { return Cancelled.load(); }
+	bool Cancel(bool b = true) override { Cancelled.store(b); return true; }
 	int Main();
 };
 

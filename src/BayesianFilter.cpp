@@ -1,5 +1,6 @@
 #include <functional>
 #include <atomic>
+#include <limits>
 #include "Scribe.h"
 #include "lgi/common/LgiRes.h"
 #include "lgi/common/SpellCheck.h"
@@ -292,7 +293,8 @@ private:
 	LArray< LAutoPtr<Test> > Results;
 	LArray< LAutoPtr<Change> > Changes;
 	LAutoPtr<TokenStore> Tokens;
-	uint64_t CheckTextTs = 0;
+	int64_t NextCheckId = 0;
+	int64_t ActiveCheckId = 0;
 	LAutoPtr<LSpellCheck::CheckText> CheckText;
 
 	void Empty()
@@ -357,9 +359,19 @@ public:
 		switch (Msg->Msg())
 		{
 			case M_CHECK_TEXT:
-				CheckTextTs = LCurrentTime();
-				CheckText.Reset((LSpellCheck::CheckText*)Msg->A());
+			{
+				LAutoPtr<LSpellCheck::CheckText> response((LSpellCheck::CheckText*)Msg->A());
+				if (!Lock(_FL))
+				{
+					LgiTrace("%s:%i - Unable to lock Bayesian spell-check response.\n", _FL);
+					break;
+				}
+				if (response && response->User.Length() == 1 &&
+					ActiveCheckId && response->User[0].CastInt64() == ActiveCheckId)
+					CheckText = response;
+				Unlock();
 				break;
+			}
 		}
 
 		return 0;
@@ -417,6 +429,52 @@ public:
 	{
 		return State;
 	}
+
+	#ifdef _DEBUG
+	static bool TestSynchronization(ScribeWnd *app)
+	{
+		BayesianThread worker(app);
+		if (!worker.Lock(_FL))
+			return false;
+		worker.ActiveCheckId = 2;
+		worker.Unlock();
+
+		auto respond = [&worker](int64_t id)
+		{
+			auto response = new LSpellCheck::CheckText;
+			response->User.New() = id;
+			LMessage msg(M_CHECK_TEXT, (LMessage::Param)response);
+			worker.OnEvent(&msg);
+		};
+		std::thread responses([&]()
+		{
+			respond(1);
+			respond(2);
+			respond(1);
+		});
+		responses.join();
+
+		if (!worker.Lock(_FL))
+			return false;
+		bool ok = worker.CheckText && worker.CheckText->User[0].CastInt64() == 2;
+		worker.ActiveCheckId = 0;
+		worker.CheckText.Reset();
+		worker.Results.New().Reset(new Test);
+		worker.Results[0]->MsgRef = "test";
+		worker.Unlock();
+
+		respond(2);
+		if (!worker.Lock(_FL))
+			return false;
+		ok &= !worker.CheckText;
+		worker.Unlock();
+
+		LArray<LAutoPtr<Test>> results;
+		ok &= worker.GetResults(results) && results.Length() == 1 && results[0]->MsgRef.Equals("test");
+		ok &= !worker.GetResults(results);
+		return ok;
+	}
+	#endif
 
 	void SetStore(LAutoPtr<LWordStore> &s, LWordStore *ws)
 	{
@@ -505,22 +563,73 @@ public:
 		if (!SpellCheck)
 			SpellCheck.Reset(App->CreateSpellObject());
 
-		if (SpellCheck)
+		LAutoPtr<LSpellCheck::CheckText> checkText;
+		if (SpellCheck && State != BayesExiting)
 		{
-			SpellCheck->Check(GetHandle(), t->Words, 0, t->Words.Length());
-
-			auto Start = LCurrentTime();
-			while (!CheckText && State != BayesExiting) // Wait for the spell check to complete
+			int64_t checkId = 0;
+			if (Lock(_FL))
 			{
-				if (LCurrentTime() - Start > TIMEOUT_SPELL_CHECK)
+				if (NextCheckId < std::numeric_limits<int64_t>::max())
 				{
-					LgiTrace("%s:%i - Bayesian filter didn't get response from spell check, continuing without.\n", _FL);
-					break;
+					checkId = ++NextCheckId;
+					ActiveCheckId = checkId;
+					CheckText.Reset();
 				}
-				LSleep(10);
+				else
+					LgiTrace("%s:%i - Bayesian spell-check request IDs exhausted.\n", _FL);
+				Unlock();
 			}
-			if (CheckText)
-				LgiTrace("%s:%i - SpellCheck took %ims\n", _FL, (int)(LCurrentTime()-CheckTextTs));
+			else
+				LgiTrace("%s:%i - Unable to lock Bayesian spell-check request.\n", _FL);
+
+			if (checkId)
+			{
+				auto Start = LCurrentTime();
+				bool posted = false;
+				if (t->Words.Length())
+				{
+					LAutoPtr<LSpellCheck::CheckText> request(new LSpellCheck::CheckText);
+					// The spell worker may still be reading after our timeout.
+					if (request->Text.Set(t->Words.Get(), t->Words.Length()))
+					{
+						request->Start = 0;
+						request->Len = t->Words.Length();
+						request->User.New() = checkId;
+						posted = SpellCheck->PostObject(SpellCheck->GetHandle(), M_CHECK_TEXT,
+							(LMessage::Param)GetHandle(), request);
+					}
+				}
+				if (!posted)
+					LgiTrace("%s:%i - Unable to queue Bayesian spell check.\n", _FL);
+				while (posted && State != BayesExiting)
+				{
+					if (!Lock(_FL))
+					{
+						LgiTrace("%s:%i - Unable to lock Bayesian spell-check result.\n", _FL);
+						break;
+					}
+					checkText = CheckText;
+					Unlock();
+					if (checkText)
+						break;
+					if (LCurrentTime() - Start > TIMEOUT_SPELL_CHECK)
+					{
+						LgiTrace("%s:%i - Bayesian filter didn't get response from spell check, continuing without.\n", _FL);
+						break;
+					}
+					LSleep(10);
+				}
+				if (Lock(_FL))
+				{
+					ActiveCheckId = 0;
+					CheckText.Reset();
+					Unlock();
+				}
+				else
+					LgiTrace("%s:%i - Unable to clear Bayesian spell-check request.\n", _FL);
+				if (checkText)
+					LgiTrace("%s:%i - SpellCheck took %ims\n", _FL, (int)(LCurrentTime()-Start));
+			}
 		}
 
 		struct Entry
@@ -538,7 +647,7 @@ public:
 		};
 
 		LArray<Entry> entries;
-		ProcessWords(t->Words, [this, t, &entries](auto w)
+		ProcessWords(t->Words, [this, t, &entries, &checkText](auto w)
 		{
 			size_t nextErr = 0;
 	
@@ -549,11 +658,11 @@ public:
 
 			size_t Cur = w - t->Words.Get();
 			// bool hasAt = Strchr(w, '@') != NULL;
-			if (CheckText)
+			if (checkText)
 			{
-				while (nextErr < CheckText->Errors.Length())
+				while (nextErr < checkText->Errors.Length())
 				{
-					auto &errs = CheckText->Errors[nextErr];
+					auto &errs = checkText->Errors[nextErr];
 					if (errs.Overlap(Cur))
 					{
 						e.spellErr = true;
@@ -2018,6 +2127,7 @@ bool BayesianFilter::UnitTests(ScribeWnd *app)
 		LgiTrace("%s:%i - no default mail store.\n", _FL);
 		return false;
 	}
+
 	*/
 
 	BayesianFilter inst(app);
@@ -2044,4 +2154,11 @@ OnError:
 	LAssert(!"Failed.");
 	return false;
 }
+
+#ifdef _DEBUG
+bool BayesianFilter::TestThreadSynchronization(ScribeWnd *app)
+{
+	return BayesianThread::TestSynchronization(app);
+}
+#endif
 

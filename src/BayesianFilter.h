@@ -67,4 +67,7 @@ public:
     
     //////////////////////////////////////////////////
     static bool UnitTests(ScribeWnd *app);
+	#ifdef _DEBUG
+	static bool TestThreadSynchronization(ScribeWnd *app);
+	#endif
 };

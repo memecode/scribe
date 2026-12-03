@@ -347,6 +347,19 @@ struct RemoteCalendarDispatchTest : public ScribeUnitTest
 	}
 };
 
+struct ThreadingRegressionTest : public ScribeUnitTest
+{
+	UnitTestState *s;
+
+	ThreadingRegressionTest(UnitTestState *state) : s(state) {}
+
+	void Run(std::function<void(bool)> callback) override
+	{
+		callback(BayesianFilter::TestThreadSynchronization(s->App) &&
+				 GpgConnector::TestPendingJobs());
+	}
+};
+
 struct MimeTreeTest : public ScribeUnitTest
 {
 	UnitTestState *s;
@@ -541,6 +554,7 @@ UnitTestState::UnitTestState(ScribeWnd *app, std::function<void(bool)> callback)
 	// Tests.Add(new MimeTreeTest(this));
 	Tests.Add(new LibraryTest(this));
 	Tests.Add(new RemoteCalendarDispatchTest(this));
+	Tests.Add(new ThreadingRegressionTest(this));
 
 	LgiTrace("%s:%i - Starting with " LPrintfInt64 " unit tests.\n", _FL, Tests.Length());
 	Run();

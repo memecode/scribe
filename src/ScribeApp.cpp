@@ -1204,6 +1204,7 @@ void ScribeWnd::Construct3()
 
 ScribeWnd::~ScribeWnd()
 {
+	d->ReapScriptDownloads(true);
 	LAppInst->AppWnd = 0;
 	SearchView = NULL;
 	ScribeState = ScribeExiting;
@@ -2799,7 +2800,27 @@ bool ScribeWnd::CallMethod(const char *MethodName, LScriptArguments &Args)
 			auto Uri = Args[0]->Str();
 			auto Callback = Args[1]->Str();
 			LVariant *UserData = Args.Length() > 2 ? Args[2] : NULL;
-			new ScriptDownloadContentThread(this, Uri, Callback, UserData);
+			if (!d->ScriptDownloadLifetime)
+			{
+				LgiTrace("%s:%i - Cannot start a script download during shutdown.\n", _FL);
+				*Args.GetReturn() = false;
+				return true;
+			}
+			LAutoPtr<ScriptDownloadContentThread> download(
+				new ScriptDownloadContentThread(this, d->ScriptDownloadLifetime, Uri, Callback, UserData));
+			if (!d->ScriptDownloads.AddAt(-1, download.Get()))
+			{
+				LgiTrace("%s:%i - Unable to track script download.\n", _FL);
+				*Args.GetReturn() = false;
+				return true;
+			}
+			if (!download->Start())
+			{
+				d->ScriptDownloads.Delete(download.Get());
+				*Args.GetReturn() = false;
+				return true;
+			}
+			download.Release();
 			*Args.GetReturn() = true;
 			return true;
 		}

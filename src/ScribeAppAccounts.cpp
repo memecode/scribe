@@ -961,6 +961,7 @@ void ScribeWnd::OnPulse()
 void ScribeWnd::OnPulseSecond()
 {
 	THREAD_UNSAFE();
+	d->ReapScriptDownloads();
 
 	#if PROFILE_ON_PULSE
 	LProfile Prof("NewMailLst handling");

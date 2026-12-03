@@ -1330,8 +1330,29 @@ ScribeWndPrivate::ScribeWndPrivate(ScribeWnd *app) :
 		Engine->SetConsole(LScribeScript::Inst->GetLog());
 }
 
+void ScribeWndPrivate::ReapScriptDownloads(bool shutdown)
+{
+	if (shutdown)
+	{
+		ScriptDownloadLifetime.reset();
+		for (auto download : ScriptDownloads)
+			download->Cancel();
+	}
+
+	for (ssize_t i = ScriptDownloads.Length(); i-- > 0; )
+	{
+		auto download = ScriptDownloads[i];
+		if (shutdown || download->IsFinished())
+		{
+			ScriptDownloads.DeleteAt(i, true);
+			delete download;
+		}
+	}
+}
+
 ScribeWndPrivate::~ScribeWndPrivate()
 {
+	ReapScriptDownloads(true);
 	// Why do we need this? ~LView will take care of it?
 	// LEventSinkMap::Dispatch.RemoveSink(App);
 	Options.Reset();
