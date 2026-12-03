@@ -1,4 +1,5 @@
 #include <functional>
+#include <atomic>
 #include "Scribe.h"
 #include "lgi/common/LgiRes.h"
 #include "lgi/common/SpellCheck.h"
@@ -285,7 +286,7 @@ private:
 	LAutoPtr<LWordStore> WhiteList;
 	LAutoPtr<LWordStore> Ham;
 	LAutoPtr<LWordStore> Spam;
-	ThreadState State;
+	std::atomic<ThreadState> State{BayesLoading};
 	LArray< LAutoPtr<Build> > Work;
 	LArray< LAutoPtr<Test> > Tests;
 	LArray< LAutoPtr<Test> > Results;
@@ -328,7 +329,6 @@ public:
 		LMutex ("Bayesian.Lock")
 	{
 		App = app;
-		State = BayesLoading;		
 		Run();
 	}
 
@@ -336,15 +336,20 @@ public:
 	{
 		State = BayesExiting;
 		int64 Start = LCurrentTime();
+		bool Warned = false;
 		while (!IsExited())
 		{
 			LSleep(20);
-			if (LCurrentTime()-Start > 5000)
+			if (!Warned && LCurrentTime()-Start > 5000)
 			{
-				Terminate();
-				break;
+				LgiTrace("%s:%i - Waiting for Bayesian worker to exit.\n", _FL);
+				Warned = true;
 			}
 		}
+		if (SpellCheck)
+			SpellCheck->EndThread();
+		if (!SetMap(nullptr))
+			LgiTrace("%s:%i - Unable to unregister Bayesian event sink.\n", _FL);
 	}
 
 	LMessage::Result OnEvent(LMessage *Msg) override
@@ -396,14 +401,16 @@ public:
 	
 	bool GetResults(LArray< LAutoPtr<Test> > &results)
 	{
-	    if (Lock(_FL))
-	    {
-	        results = Results;
-	        Unlock();
-	    }
-	    
-	    Results.Length(0);
-	    return results.Length() > 0;
+		if (!Lock(_FL))
+		{
+			LgiTrace("%s:%i - Unable to lock Bayesian results.\n", _FL);
+			return false;
+		}
+
+		results.Length(0);
+		results.Swap(Results);
+		Unlock();
+		return results.Length() > 0;
 	}
 	
 	ThreadState GetState()
@@ -503,7 +510,7 @@ public:
 			SpellCheck->Check(GetHandle(), t->Words, 0, t->Words.Length());
 
 			auto Start = LCurrentTime();
-			while (!CheckText) // Wait for the spell check to complete
+			while (!CheckText && State != BayesExiting) // Wait for the spell check to complete
 			{
 				if (LCurrentTime() - Start > TIMEOUT_SPELL_CHECK)
 				{
@@ -691,7 +698,9 @@ public:
 		if (auto s = FindWordDb(WhiteListFile))
 			SetStore(WhiteList, new LWordStore(s));
 
-		State = BayesReady;
+		auto Expected = BayesLoading;
+		if (!State.compare_exchange_strong(Expected, BayesReady))
+			return 0;
 	    bool Notify = false;
 		while (State == BayesReady)
 		{
