@@ -382,6 +382,7 @@ public:
 class RemoteCalendarSource :
 	public CalendarSource
 {
+	UNativeInt EventId;
 	class RemoteCalendarSourcePriv *d;
 	friend class RemoteCalendarSourcePriv;
 
@@ -395,6 +396,11 @@ class RemoteCalendarSource :
 public:
 	RemoteCalendarSource(ScribeWnd *a, const char *id = NULL);
 	~RemoteCalendarSource();
+
+	static void DispatchEvent(LMessage::Param sourceId, LMessage::Param event);
+	#ifdef _DEBUG
+	static bool TestEventDispatch(ScribeWnd *app);
+	#endif
 
 	const char *GetClass() { return "RemoteCalendarSource"; }
 	LString ToString();

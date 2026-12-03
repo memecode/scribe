@@ -3758,10 +3758,7 @@ LMessage::Result ScribeWnd::OnEvent(LMessage *Msg)
 		}
 		case M_CALENDAR_SOURCE_EVENT:
 		{
-			auto cs = (CalendarSource*)Msg->A();
-			auto m = Msg->AutoB<LMessage>();
-			if (cs && m)
-				cs->OnEvent(m);
+			RemoteCalendarSource::DispatchEvent(Msg->A(), Msg->B());
 			break;
 		}
 		case M_SET_HTML:

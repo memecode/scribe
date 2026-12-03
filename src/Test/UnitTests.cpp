@@ -8,6 +8,7 @@
 #include "Scribe.h"
 #include "resdefs.h"
 #include "ScribeUtils.h"
+#include "Calendar.h"
 #include "Encryption/GnuPG.h"
 #include "Store3Mail3/Mail3.h"
 #include "LoadMailStoreState.h"
@@ -334,6 +335,18 @@ struct LibraryTest : public ScribeUnitTest, public LDom
 	}
 };
 
+struct RemoteCalendarDispatchTest : public ScribeUnitTest
+{
+	UnitTestState *s;
+
+	RemoteCalendarDispatchTest(UnitTestState *state) : s(state) {}
+
+	void Run(std::function<void(bool)> callback) override
+	{
+		callback(RemoteCalendarSource::TestEventDispatch(s->App));
+	}
+};
+
 struct MimeTreeTest : public ScribeUnitTest
 {
 	UnitTestState *s;
@@ -527,6 +540,7 @@ UnitTestState::UnitTestState(ScribeWnd *app, std::function<void(bool)> callback)
 	// Tests.Add(new LoadMailStore2(this));
 	// Tests.Add(new MimeTreeTest(this));
 	Tests.Add(new LibraryTest(this));
+	Tests.Add(new RemoteCalendarDispatchTest(this));
 
 	LgiTrace("%s:%i - Starting with " LPrintfInt64 " unit tests.\n", _FL, Tests.Length());
 	Run();

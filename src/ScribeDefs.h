@@ -398,7 +398,7 @@ enum ScribeMessages
 	M_DELETE_STYLE,
 	M_SET_HTML,
 	M_UNIT_TEST,				// (LJson*)m->A()
-	M_CALENDAR_SOURCE_EVENT,	// (CalendarSource*)m->a, (LMessage*)m->b
+	M_CALENDAR_SOURCE_EVENT,	// A=remote source ID, B=event
 	M_CALENDAR_SOURCE_STATE,
 	M_LOAD_NEXT_MAIL_STORE,
 	M_UNIT_TEST_TICK,

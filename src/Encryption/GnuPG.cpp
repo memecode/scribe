@@ -177,6 +177,11 @@ public:
 	GpgConnectorPriv() : LEventTargetThread("GpgConnectorPriv")
 	{
 	}
+
+	~GpgConnectorPriv() override
+	{
+		EndThread();
+	}
 	
 private:
 	LString RunGpg(const char *Args)

@@ -10,6 +10,9 @@
 
 #include "Store3CalendarObj.h"
 
+#include <atomic>
+#include <cstdlib>
+
 #define DEBUG_REMOTE_CAL	1
 #if DEBUG_REMOTE_CAL
 #define LOG(...)			LgiTrace(__VA_ARGS__)
@@ -22,6 +25,9 @@ enum Msgs {
 	M_LOADED,
 	M_ERROR,
 };
+
+// IDs must not be reused while a notification for a deleted source may be queued.
+static std::atomic<UNativeInt> NextRemoteCalendarEventId{1};
 
 class RemoteCalEvent : public Store3CalendarObj<LDataI>
 {
@@ -77,6 +83,7 @@ public:
 
 	~RemoteCalendarSourcePriv()
 	{
+		EndThread();
 		for (auto c: Events)
 			c->DecRef();
 	}
@@ -157,12 +164,13 @@ public:
 		return NULL;
 	}
 
-	void Post(int m, LMessage::Param a = 0, LMessage::Param b = 0)
+	void Post(int m)
 	{
 		auto app = Source->GetApp();
-		app->PostEvent(	M_CALENDAR_SOURCE_EVENT,
-						(LMessage::Param)Source,
-						(LMessage::Param)new LMessage(m, a, b));
+		if (!app->PostEvent(M_CALENDAR_SOURCE_EVENT,
+							(LMessage::Param)Source->EventId,
+							(LMessage::Param)m))
+			LgiTrace("%s:%i - Failed to post remote calendar event %i.\n", _FL, m);
 	}
 
 	LMessage::Result OnEvent(LMessage *Msg) override
@@ -175,7 +183,7 @@ public:
 				if (auto r = LGetUri(this, &out, &err, Uri))
 				{
 					VCal imp;
-					while (true)
+					while (!IsCancelled())
 					{
 						auto c = new Calendar(Source->GetApp(), Create(MAGIC_CALENDAR));
 						if (imp.Import(c->GetObject(), &out))
@@ -193,9 +201,10 @@ public:
 						}
 					}
 					
-					Post(M_LOADED);
+					if (!IsCancelled())
+						Post(M_LOADED);
 				}
-				else
+				else if (!IsCancelled())
 				{
 					if (!err)
 						err.Set(LErrorFuncFailed,
@@ -210,8 +219,15 @@ public:
 	}
 };
 
-RemoteCalendarSource::RemoteCalendarSource(ScribeWnd *a, const char *id)
+RemoteCalendarSource::RemoteCalendarSource(ScribeWnd *a, const char *id) :
+	EventId(NextRemoteCalendarEventId.fetch_add(1))
 {
+	if (!EventId)
+	{
+		LgiTrace("%s:%i - Remote calendar event IDs exhausted.\n", _FL);
+		std::abort();
+	}
+
 	d = new RemoteCalendarSourcePriv(this);
 	App = a;
 	Id = id;
@@ -221,6 +237,50 @@ RemoteCalendarSource::~RemoteCalendarSource()
 {
 	DeleteObj(d);
 }
+
+void RemoteCalendarSource::DispatchEvent(LMessage::Param sourceId, LMessage::Param event)
+{
+	for (auto source: AllSources)
+	{
+		auto remote = dynamic_cast<RemoteCalendarSource*>(source);
+		if (remote && remote->EventId == (UNativeInt)sourceId)
+		{
+			LMessage msg((int)(NativeInt)event);
+			remote->OnEvent(&msg);
+			return;
+		}
+	}
+}
+
+#ifdef _DEBUG
+bool RemoteCalendarSource::TestEventDispatch(ScribeWnd *app)
+{
+	bool called = false;
+	LAutoPtr<RemoteCalendarSource> source(new RemoteCalendarSource(app));
+	source->Display = false;
+	source->d->onLoadCallbacks.New().cb = [&called](auto &) { called = true; };
+	auto oldId = (LMessage::Param)source->EventId;
+	DispatchEvent(oldId, (LMessage::Param)M_LOADED);
+	if (!called)
+		return false;
+
+	source.Reset();
+	called = false;
+	DispatchEvent(oldId, (LMessage::Param)M_LOADED);
+	if (called)
+		return false;
+
+	source.Reset(new RemoteCalendarSource(app));
+	source->Display = false;
+	source->d->onLoadCallbacks.New().cb = [&called](auto &) { called = true; };
+	DispatchEvent(oldId, (LMessage::Param)M_LOADED);
+	if (called)
+		return false;
+
+	DispatchEvent((LMessage::Param)source->EventId, (LMessage::Param)M_LOADED);
+	return called;
+}
+#endif
 
 const char *RemoteCalendarSource::GetUri()
 {
