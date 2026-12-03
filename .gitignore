@@ -26,6 +26,8 @@ Release*
 build
 scribe
 scribe.txt
+.cache
+*.matthew
 
 test\Html\*.html
 test\Html\*.jpg

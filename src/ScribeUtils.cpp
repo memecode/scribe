@@ -1,5 +1,7 @@
 #include "Scribe.h"
 
+#include <memory>
+
 #include "lgi/common/Http.h"
 #include "lgi/common/DocView.h"
 #include "lgi/common/Store3.h"
@@ -2063,6 +2065,7 @@ ScriptDownloadContentThread::ScriptDownloadContentThread(ScribeWnd *app, LString
 	CallbackName = callbackName;
 	if (userData)
 		UserData = *userData;
+	DeleteOnExit = true;
 	Run();
 }
 
@@ -2082,38 +2085,54 @@ int ScriptDownloadContentThread::Main()
 							#endif
 						);
 
-	App->RunCallback([this, Result]()
+	struct DownloadResult
+	{
+		LString Uri;
+		LString CallbackName;
+		bool Success;
+		LVariant Data;
+		LVariant UserData;
+	};
+
+	auto response = std::make_shared<DownloadResult>();
+	response->Uri = Uri.Get();
+	response->CallbackName = CallbackName.Get();
+	response->Success = Result;
+	if (Result)
+		response->Data.OwnStr(Out.NewStr());
+	else
+		response->Data = Err.ToString();
+	response->UserData = UserData;
+
+	auto app = App;
+	if (!app->RunCallback([app, response]()
 		{
-			auto Cb = App->GetCallback(CallbackName);
+			auto Cb = app->GetCallback(response->CallbackName);
 			if (!Cb.Func)
+			{
+				LgiTrace("%s:%i - Script download callback '%s' not found.\n",
+					_FL, response->CallbackName.Get());
 				return;
+			}
 
 			LVirtualMachine Vm;
 			LScriptArguments Args(&Vm);
 
-			LVariant vApp((LDom*)App);
-			Args.Add(&vApp);
+			Args.Add(new LVariant((LDom*)app));
+			Args.Add(new LVariant(response->Uri.Get()));
+			auto status = new LVariant;
+			*status = response->Success;
+			Args.Add(status);
+			Args.Add(new LVariant(response->Data));
+			Args.Add(new LVariant(response->UserData));
 
-			LVariant vUri = Uri.Get();
-			Args.Add(&vUri);
-
-			LVariant vResult = Result;
-			Args.Add(&vResult);
-
-			LVariant vData;
-			if (Result)
-				vData.OwnStr(Out.NewStr());
-			else
-				vData = Err.ToString();
-			Args.Add(&vData);
-
-			Args.Add(&UserData);
-		
-			App->ExecuteScriptCallback(Cb, Args);
-
-			delete this;
+			if (!app->ExecuteScriptCallback(Cb, Args))
+				LgiTrace("%s:%i - Script download callback '%s' failed.\n",
+					_FL, response->CallbackName.Get());
 		},
-		_FL);
+		_FL))
+		LgiTrace("%s:%i - Failed to queue script download callback '%s'.\n",
+			_FL, response->CallbackName.Get());
 
 	return false;
 }
