@@ -532,46 +532,40 @@ extern LString TextToHtml(const char *Txt, const char *Charset);
 
 class ImageResizeThread : public LEventTargetThread
 {
-	LOptionsFile *Opts;
+	LOptionsFile *Opts = nullptr;
 
 public:
 	class Job
 	{
-		#if !LGI_VIEW_HANDLE
-		/* This object may not exist when the worker is finished.
-			However LAppInst->PostEvent can handle that so we'll allow
-			it, so long as it's never used in the Sink->PostEvent form.	*/
-		LViewI *Sink;
-		#else
-		OsView Sink;
-		#endif
+		int Sink = LEventSinkMap::InvalidHandle;
 
 	public:
 		LString FileName;
 		LAutoStreamI Data;
+		std::function<void()> onComplete;
 
-		void SetSink(LViewI *v)
+		Job(LViewI *v, const char *fn)
 		{
-			#if !LGI_VIEW_HANDLE
-			Sink = v;
-			#else
-			Sink = v->Handle();
-			#endif
+			if (v)
+				Sink = v->AddDispatch();
+			FileName = fn;
 		}
 
 		bool PostEvent(int Msg, LMessage::Param a = 0, LMessage::Param b = 0)
 		{
-			#if !LGI_VIEW_HANDLE
-			return LAppInst->PostEvent(Sink, Msg, a, b);
-			#else
-			return LPostEvent(Sink, Msg, a, b);
-			#endif
+			return PostThreadEvent(Sink, Msg, a, b);
 		}
 	};
 
 	ImageResizeThread(LOptionsFile *opts) : LEventTargetThread("ImageResize")
 	{
 		Opts = opts;
+	}
+
+	~ImageResizeThread() override
+	{
+		// Stop before the derived worker state is destroyed.
+		EndThread();
 	}
 
 	void Resize(LAutoPtr<ImageResizeThread::Job> &Job)
@@ -633,8 +627,10 @@ public:
 			}
 		}
 		
-		Job->PostEvent(M_RESIZE_IMAGE, (LMessage::Param)Job.Get());
-		Job.Release(); // Do this after the post event... so the deref doesn't crash.
+		if (Job->PostEvent(M_RESIZE_IMAGE, (LMessage::Param)Job.Get()))
+			Job.Release(); // The GUI thread owns it now...
+		//else:
+		//	free the job so as to not leak.
 	}
 	
 	LMessage::Result OnEvent(LMessage *Msg)
@@ -643,8 +639,7 @@ public:
 		{
 			case M_RESIZE_IMAGE:
 			{
-				LAutoPtr<Job> j((Job*)Msg->A());
-				if (j)
+				if (auto j = Msg->AutoA<Job>())
 					Resize(j);
 				break;
 			}
@@ -658,13 +653,19 @@ public:
 #include "lgi/common/RichTextEdit2.h"
 #include "../../src/common/Widgets/richText1/RichTextEditPriv1.h"
 
-class MailRendererScript : public LThread, public LCancel, public LDom
+class MailRendererScript :
+	public LThread,
+	public LCancel,
+	public LDom
 {
-	Mail *m;
-	LScriptCallback *cb;
+	Mail *m = nullptr;
+	LScriptCallback *cb = nullptr;
 
 public:
-	MailRendererScript(Mail *ml, LScriptCallback *script) : m(ml), cb(script), LThread("MailRendererScript")
+	MailRendererScript(Mail *ml, LScriptCallback *script)
+		: LThread("MailRendererScript")
+		, m(ml)
+		, cb(script)
 	{
 		Run();
 	}
@@ -773,7 +774,8 @@ public:
 class MailPrivate
 {
 	LAutoPtr<ImageResizeThread> Resizer;
-	Mail *m;
+
+	Mail *m = nullptr;
 
 public:
 	struct HtmlBody
@@ -792,11 +794,6 @@ public:
 		m = mail;
 	}
 	
-	void OnSave()
-	{
-		Resizer.Reset();
-	}
-
 	HtmlBody *GetBody()
 	{
 		if (!Body && !Body.Reset(new HtmlBody))
@@ -829,17 +826,13 @@ public:
 		if (!Resizer)
 			return false;
 
-		LAutoStreamI Obj = File->GetObject()->GetStream(_FL);
+		auto Obj = File->GetObject()->GetStream(_FL);
 		if (!Obj)
 			return false;
 
-		ImageResizeThread::Job *j = new ImageResizeThread::Job;
+		auto j = new ImageResizeThread::Job(m->GetUI(), File->GetName());
 		if (!j)
 			return false;
-
-		// The user interface will handle the response...				
-		j->SetSink(m->GetUI());
-		j->FileName = File->GetName();					
 
 		// Make a complete copy of the stream...
 		j->Data.Reset(new LMemStream(Obj, 0, -1));
@@ -4172,14 +4165,14 @@ LMessage::Result MailUi::OnEvent(LMessage *Msg)
 		}
 		case M_RESIZE_IMAGE:
 		{
-			LAutoPtr<ImageResizeThread::Job> Job((ImageResizeThread::Job*)Msg->A());
+			auto Job = Msg->AutoA<ImageResizeThread::Job>();
 			if (Job && GetItem())
 			{
 				// Find the right attachment...
 				List<Attachment> Attachments;
 				if (GetItem()->GetAttachments(&Attachments))
 				{
-					Attachment *Match = NULL;
+					Attachment *Match = nullptr;
 					for (auto a: Attachments)
 					{
 						LString Nm = a->GetName();
@@ -4189,7 +4182,13 @@ LMessage::Result MailUi::OnEvent(LMessage *Msg)
 							break;
 						}
 					}
-					if (Match)
+					if (!Match)
+					{
+						LgiTrace("%s:%i - No matching attachment image to store resized image in.\n", _FL);
+						LAssert(!"No matching attachment image to store resized image in.");
+
+					}
+					else
 					{
 						if (Job->Data)
 							Match->Set(Job->Data);
@@ -4209,7 +4208,7 @@ LMessage::Result MailUi::OnEvent(LMessage *Msg)
 						
 						Match->SetIsResizing(false);
 						
-						LDataI *AttachPoint = GetItem()->GetFileAttachPoint();
+						auto AttachPoint = GetItem()->GetFileAttachPoint();
 						if (AttachPoint)
 						{
 							// Do final save to the mail store...
@@ -4219,11 +4218,9 @@ LMessage::Result MailUi::OnEvent(LMessage *Msg)
 						{
 							LAssert(0);
 							Match->DecRef();
-							Match = NULL;
+							Match = nullptr;
 						}
-						
 					}
-					else LAssert(!"No matching attachment image to store resized image in.");
 				}
 			}
 			break;
@@ -8964,10 +8961,6 @@ bool Mail::Save(ScribeFolder *Into)
 			SetParentFolder(Old);
 		}
 	}
-	
-	// This frees the resize thread... 
-	// so they aren't hanging around pointlessly
-	d->OnSave();	
 	
 	return Status;
 }
