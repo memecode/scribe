@@ -54,8 +54,9 @@ OnSearchEvent(SearchEvent event)
 
 The condition tree is forward-declared for now; its value types and XML
 adapter remain future work. The default methods return `Store3NotImpl`, and
-no backend implements search yet. Adding virtual methods changes the interface
-ABI, so consumers and backends must be rebuilt together.
+no backend implements search yet. Adding virtual methods and changing `Post`
+to return `bool` changes the interface ABI and requires updates to overrides;
+consumers and backends must be rebuilt together.
 
 - The caller allocates a process-unique, non-reused search ID before starting.
   A Find window spanning several stores uses a distinct ID per store and
@@ -85,6 +86,9 @@ ABI, so consumers and backends must be rebuilt together.
   earlier without leaving callbacks referencing the window. Define explicit
   ownership and delivery failure handling when integrating with `Post` /
   `M_STORAGE_EVENT`; do not rely on a queued raw pointer being consumed.
+  `LDataEventsI::Post` returns whether the event was queued, not whether it was
+  delivered. The search sender must retain or dispose of its payload if posting
+  fails; successful queueing still needs a shutdown-safe ownership strategy.
 - Like other `LDataEventsI` callbacks, `OnSearchEvent` may be called on a
   worker thread. The receiver must synchronize access or marshal to the UI
   thread. Copying an `LDataI*` does not extend its lifetime: a worker-thread

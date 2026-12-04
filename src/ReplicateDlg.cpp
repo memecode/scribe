@@ -1145,9 +1145,9 @@ struct ScribeReplicator : public LProgressDlg, public LDataEventsI
 	// LDataEventsI impl
 	//////////////////////////////////////////////////////////////////////////////////////////////////
 	//////////////////////////////////////////////////////////////////////////////////////////////////
-	void Post(LDataStoreI *store, void *Param)
+	bool Post(LDataStoreI *store, void *Param) override
 	{
-		PostEvent(M_STORAGE_EVENT, (LMessage::Param)store, (LMessage::Param)Param);
+		return PostEvent(M_STORAGE_EVENT, (LMessage::Param)store, (LMessage::Param)Param);
 	}
 
 	bool GetSystemPath(int Folder, LVariant &Path)

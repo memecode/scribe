@@ -44,9 +44,9 @@ struct ImapTestPriv : public LDataEventsI
 		}
 	}
 
-	void Post(LDataStoreI *store, void *Param)
+	bool Post(LDataStoreI *store, void *Param) override
 	{
-		App->PostEvent(M_STORAGE_EVENT, (LMessage::Param)store, (LMessage::Param)Param);
+		return App->PostEvent(M_STORAGE_EVENT, (LMessage::Param)store, (LMessage::Param)Param);
 	}
 
 	bool GetSystemPath(int Folder, LVariant &Path)

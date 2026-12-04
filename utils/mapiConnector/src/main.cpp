@@ -347,9 +347,10 @@ public:
 		LAssert(!"impl me");
 	}
 	
-	void Post(LDataStoreI *store, void *Param) override
+	bool Post(LDataStoreI *store, void *Param) override
 	{
 		LAssert(!"impl me");
+		return false;
 	}
 
 	bool GetSystemPath(int Folder, LVariant &Path) override
