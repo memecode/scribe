@@ -1647,6 +1647,7 @@ MailUi::MailUi(Mail *item, MailContainer *container) :
 	}
 	SetPos(r);
 	MoveSameScreen(App);
+	MoveOnScreen(true);
 
 	Name(LLoadString(IDS_MAIL_MESSAGE));
 
