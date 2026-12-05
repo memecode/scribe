@@ -220,7 +220,7 @@ bool ScribePrintContext::PaintPage(LPrintDC *pdc, int PageIndex, Html2::LHtml *h
 	    return false;
 
 	LPoint OldOrigin = pdc->GetOrigin();
-	pdc->SetOrigin(0, 0);
+	pdc->SetOrigin(LPoint(0, 0));
 	bool Status = Pages[PageIndex]->OnPaint(pdc);
 	if (Status && html && PageIndex >= HtmlStartPage)
 	{
@@ -255,9 +255,9 @@ bool ScribePrintContext::PaintPage(LPrintDC *pdc, int PageIndex, Html2::LHtml *h
 		#endif
 		html->SetVScroll(0);
 		#if defined(__GTK_H__)
-		pdc->SetOrigin(0, Scroll);
+		pdc->SetOrigin(LPoint(0, Scroll));
 		#else
-		pdc->SetOrigin(-MarginPx.x1, Scroll - BodyTop);
+		pdc->SetOrigin(LPoint(-MarginPx.x1, Scroll - BodyTop));
 		#endif
 		html->OnPaint(pdc);
 		Status = !html->GetMaxPaintTimeout();
