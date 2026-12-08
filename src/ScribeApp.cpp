@@ -3766,15 +3766,21 @@ LMessage::Result ScribeWnd::OnEvent(LMessage *Msg)
 			if (!j)
 				break;
 
+			LgiTrace("%s:%i - M_UNIT_TEST received.\n", _FL);
 			auto cmd = j->Get("cmd");
 			if (!cmd)
 				break;
 
-			LAssert(!"Impl me.");
-			if (cmd.Equals("somecmd"))
+			#ifdef _DEBUG
+			if (cmd.Equals("unittest"))
 			{
-				
+				LgiTrace("%s:%i - Unit test command received.\n", _FL);
+				UnitTests([this](auto ok)
+				{
+					LgiTrace("%s:%i - Unit test status: %i\n", _FL, ok);
+				});
 			}
+			#endif
 			break;
 		}
 		case M_CALENDAR_SOURCE_EVENT:

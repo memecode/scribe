@@ -30,6 +30,7 @@ public:
 	static bool IsInstalled();
 	#ifdef _DEBUG
 	static bool TestPendingJobs();
+	static bool TestJobGeneration();
 	#endif
 
 	GpgConnector();

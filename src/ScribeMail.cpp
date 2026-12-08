@@ -538,6 +538,7 @@ public:
 	class Job
 	{
 		int Sink = LEventSinkMap::InvalidHandle;
+		unsigned long long Generation = 0;
 
 	public:
 		LString FileName;
@@ -547,13 +548,23 @@ public:
 		Job(LViewI *v, const char *fn)
 		{
 			if (v)
+			{
 				Sink = v->AddDispatch();
+				Generation = LEventSinkMap::Dispatch.GetGeneration(Sink);
+			}
 			FileName = fn;
+		}
+
+		Job(int sink, unsigned long long gen, const char *fn) :
+			Sink(sink),
+			Generation(gen),
+			FileName(fn)
+		{
 		}
 
 		bool PostEvent(int Msg, LMessage::Param a = 0, LMessage::Param b = 0)
 		{
-			return PostThreadEvent(Sink, Msg, a, b);
+			return LEventSinkMap::Dispatch.PostEventToSink(Sink, Generation, Msg, a, b);
 		}
 	};
 
@@ -648,6 +659,64 @@ public:
 		return 0;
 	}	
 };
+
+#ifdef _DEBUG
+bool TestImageResizeJobGeneration()
+{
+	struct TestSink : public LEventSinkI
+	{
+		int LastMsg = 0;
+
+		bool PostEvent(int Cmd, LMessage::Param a, LMessage::Param b, int64_t TimeoutMs = -1) override
+		{
+			LastMsg = Cmd;
+			return true;
+		}
+	};
+
+	TestSink a, b;
+	int hnd = LEventSinkMap::Dispatch.AddSink(&a);
+	if (!hnd)
+		return false;
+
+	unsigned long long gen1 = LEventSinkMap::Dispatch.GetGeneration(hnd);
+	if (!gen1)
+	{
+		LEventSinkMap::Dispatch.RemoveSink(hnd);
+		return false;
+	}
+
+	ImageResizeThread::Job job(hnd, gen1, "test");
+	if (!job.PostEvent(101))
+		return false;
+	if (a.LastMsg != 101)
+		return false;
+
+	if (!LEventSinkMap::Dispatch.RemoveSink(hnd))
+		return false;
+
+	int hnd2 = LEventSinkMap::Dispatch.AddSinkAt(hnd, &b);
+	unsigned long long gen2 = LEventSinkMap::Dispatch.GetGeneration(hnd);
+	if (hnd2 != hnd || !gen2 || gen2 == gen1)
+		return false;
+
+	if (job.PostEvent(102))
+		return false;
+	if (b.LastMsg != 0)
+		return false;
+
+	ImageResizeThread::Job current(hnd, gen2, "test");
+	if (!current.PostEvent(103))
+		return false;
+	if (b.LastMsg != 103)
+		return false;
+
+	if (!LEventSinkMap::Dispatch.RemoveSink(hnd))
+		return false;
+
+	return true;
+}
+#endif
 
 #include "lgi/common/RichTextEdit1.h"
 #include "lgi/common/RichTextEdit2.h"
@@ -838,10 +907,16 @@ public:
 		j->Data.Reset(new LMemStream(Obj, 0, -1));
 	
 		// Post the work over to the thread...
-		Resizer->PostEvent(M_RESIZE_IMAGE, (LMessage::Param)j);
-
-		// Mark the image resizing						
-		File->SetIsResizing(true);
+		if (Resizer->PostEvent(M_RESIZE_IMAGE, (LMessage::Param)j))
+		{
+			// Mark the image resizing
+			File->SetIsResizing(true);
+		}
+		else
+		{
+			delete j;
+			return false;
+		}
 		
 		return true;
 	}	

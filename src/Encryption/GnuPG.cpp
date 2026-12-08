@@ -141,6 +141,7 @@ struct GpgJob
 
 	// Dispatch handle of view
 	int OwnerId = 0;
+	unsigned long long OwnerGeneration = 0;
 	
 	// Get keys:
 	LAutoPtr<LString::Array> Emails;
@@ -234,6 +235,106 @@ public:
 		worker->Run();
 		delete worker;
 		return ok && destroyed == 1;
+	}
+
+	static bool TestJobGeneration()
+	{
+		struct TestSink : public LEventSinkI
+		{
+			int LastMsg = 0;
+
+			bool PostEvent(int Cmd, LMessage::Param a, LMessage::Param b, int64_t TimeoutMs = -1) override
+			{
+				LastMsg = Cmd;
+				return true;
+			}
+		};
+
+		TestSink a, b;
+		int hnd = LEventSinkMap::Dispatch.AddSink(&a);
+		if (!hnd)
+			return false;
+
+		unsigned long long gen1 = LEventSinkMap::Dispatch.GetGeneration(hnd);
+		if (!gen1)
+		{
+			LEventSinkMap::Dispatch.RemoveSink(hnd);
+			return false;
+		}
+
+		auto worker = new GpgConnectorPriv(false);
+		if (!worker)
+			return false;
+
+		auto cleanupWorker = [&]() {
+			worker->Cancel();
+			worker->Run();
+			delete worker;
+		};
+
+		GpgJob j;
+		j.OwnerId = hnd;
+		j.OwnerGeneration = gen1;
+		LAutoPtr<GpgSigCheckResponse> resp(new GpgSigCheckResponse);
+		if (!resp || !worker->PostObjectToSink(j.OwnerId, j.OwnerGeneration, M_USER, resp))
+		{
+			cleanupWorker();
+			LEventSinkMap::Dispatch.RemoveSink(hnd);
+			return false;
+		}
+		if (a.LastMsg != M_USER)
+		{
+			cleanupWorker();
+			LEventSinkMap::Dispatch.RemoveSink(hnd);
+			return false;
+		}
+
+		if (!LEventSinkMap::Dispatch.RemoveSink(hnd))
+		{
+			cleanupWorker();
+			return false;
+		}
+
+		int hnd2 = LEventSinkMap::Dispatch.AddSinkAt(hnd, &b);
+		unsigned long long gen2 = LEventSinkMap::Dispatch.GetGeneration(hnd);
+		if (hnd2 != hnd || !gen2 || gen2 == gen1)
+		{
+			cleanupWorker();
+			return false;
+		}
+
+		if (worker->PostObjectToSink(j.OwnerId, j.OwnerGeneration, M_USER, resp))
+		{
+			cleanupWorker();
+			LEventSinkMap::Dispatch.RemoveSink(hnd);
+			return false;
+		}
+		if (b.LastMsg != 0)
+		{
+			cleanupWorker();
+			LEventSinkMap::Dispatch.RemoveSink(hnd);
+			return false;
+		}
+
+		j.OwnerGeneration = gen2;
+		if (!worker->PostObjectToSink(j.OwnerId, j.OwnerGeneration, M_USER, resp))
+		{
+			cleanupWorker();
+			LEventSinkMap::Dispatch.RemoveSink(hnd);
+			return false;
+		}
+		if (b.LastMsg != M_USER)
+		{
+			cleanupWorker();
+			LEventSinkMap::Dispatch.RemoveSink(hnd);
+			return false;
+		}
+
+		cleanupWorker();
+		if (!LEventSinkMap::Dispatch.RemoveSink(hnd))
+			return false;
+
+		return true;
 	}
 	#endif
 
@@ -417,7 +518,7 @@ private:
 		return SrcSz == Copied;
 	}
 	
-	void CheckSignature(int OwnerId, LAutoStreamI UserMsg, LMessage::Param UserVal)
+	void CheckSignature(int OwnerId, unsigned long long OwnerGeneration, LAutoStreamI UserMsg, LMessage::Param UserVal)
 	{
 		LString Msg;
 		int64 Sz = 0;
@@ -634,7 +735,7 @@ private:
 		}
 		
 	OnSigCheckError:
-		PostObject(OwnerId, M_GNUPG_SIG_CHECK, Resp);
+		PostObjectToSink(OwnerId, OwnerGeneration, M_GNUPG_SIG_CHECK, Resp);
 	}
 
 	void Decrypt(GpgJob *j)
@@ -710,7 +811,7 @@ private:
 			FileDev->Delete(InPath.c_str(), NULL, false);
 		}
 		
-		PostObject(j->OwnerId, M_GNUPG_DECRYPT, Resp);
+		PostObjectToSink(j->OwnerId, j->OwnerGeneration, M_GNUPG_DECRYPT, Resp);
 	}
 	
 	LMessage::Result OnEvent(LMessage *Msg) override
@@ -740,12 +841,12 @@ private:
 					Inf->New().Copy(k);
 				}
 						
-				PostObject(j->OwnerId, M_GNUPG_KEY_INFO, Inf);
+				PostObjectToSink(j->OwnerId, j->OwnerGeneration, M_GNUPG_KEY_INFO, Inf);
 				break;
 			}
 			case GpgJob::JobCheckSig:
 			{
-				CheckSignature(j->OwnerId, j->Msg, j->UserValue);
+				CheckSignature(j->OwnerId, j->OwnerGeneration, j->Msg, j->UserValue);
 				break;
 			}
 			case GpgJob::JobDecrypt:
@@ -804,6 +905,11 @@ bool GpgConnector::TestPendingJobs()
 {
 	return GpgConnectorPriv::TestPendingJobs();
 }
+
+bool GpgConnector::TestJobGeneration()
+{
+	return GpgConnectorPriv::TestJobGeneration();
+}
 #endif
 
 GpgConnector::GpgConnector()
@@ -830,6 +936,7 @@ bool GpgConnector::GetKeyInfo(LViewI *Target, LString::Array &Emails)
 
 	j->Emails.Reset(new LString::Array(Emails));
 	j->OwnerId = Target->AddDispatch();
+	j->OwnerGeneration = LEventSinkMap::Dispatch.GetGeneration(j->OwnerId);
 		
 	return d->PostJob(GpgJob::JobGetKeys, j);
 }
@@ -847,6 +954,7 @@ bool GpgConnector::CheckSignature(LViewI *Target, LAutoStreamI Rfc822Msg, LMessa
 		return false;
 
 	j->OwnerId = Target->AddDispatch();
+	j->OwnerGeneration = LEventSinkMap::Dispatch.GetGeneration(j->OwnerId);
 	j->Msg = Rfc822Msg;
 	j->UserValue = UserVal;
 
@@ -866,6 +974,7 @@ bool GpgConnector::Decrypt(LViewI *Target, LAutoStreamI Data, LMessage::Param Us
 		return false;
 
 	j->OwnerId = Target->AddDispatch();
+	j->OwnerGeneration = LEventSinkMap::Dispatch.GetGeneration(j->OwnerId);
 	j->Msg = Data;
 	j->UserValue = UserVal;
 

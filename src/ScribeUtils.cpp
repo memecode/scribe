@@ -2132,9 +2132,9 @@ int ScriptDownloadContentThread::Main()
 	auto lifetime = Lifetime;
 	if (!app->RunCallback([app, response, lifetime]()
 		{
-			if (lifetime.expired())
-				return;
-			auto Cb = app->GetCallback(response->CallbackName);
+		if (lifetime.expired())
+			return;
+		auto Cb = app->GetCallback(response->CallbackName);
 			if (!Cb.Func)
 			{
 				LgiTrace("%s:%i - Script download callback '%s' not found.\n",

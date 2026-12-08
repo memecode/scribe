@@ -78,6 +78,7 @@ public:
 
 	void OnMsg(LString s)
 	{
+		LgiTrace("%s:%i - Unit test message: %s\n", _FL, s.Get());
 		App->PostEvent(M_UNIT_TEST, (LMessage::Param)new LJson(s));		
 	}
 

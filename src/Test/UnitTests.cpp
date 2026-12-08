@@ -13,6 +13,62 @@
 #include "Store3Mail3/Mail3.h"
 #include "LoadMailStoreState.h"
 
+extern bool TestImageResizeJobGeneration();
+
+static bool TestEventSinkGeneration()
+{
+	struct TestSink : public LEventSinkI
+	{
+		int LastMsg = 0;
+
+		bool PostEvent(int Cmd, LMessage::Param a, LMessage::Param b, int64_t TimeoutMs = -1) override
+		{
+			LastMsg = Cmd;
+			return true;
+		}
+	};
+
+	TestSink a, b;
+	int hnd = LEventSinkMap::Dispatch.AddSink(&a);
+	if (!hnd)
+		return false;
+
+	unsigned long long gen1 = LEventSinkMap::Dispatch.GetGeneration(hnd);
+	if (!gen1)
+	{
+		LEventSinkMap::Dispatch.RemoveSink(hnd);
+		return false;
+	}
+
+	if (!LEventSinkMap::Dispatch.PostEventToSink(hnd, gen1, 101))
+		return false;
+	if (a.LastMsg != 101)
+		return false;
+
+	if (!LEventSinkMap::Dispatch.RemoveSink(hnd))
+		return false;
+
+	int hnd2 = LEventSinkMap::Dispatch.AddSinkAt(hnd, &b);
+	unsigned long long gen2 = LEventSinkMap::Dispatch.GetGeneration(hnd);
+	if (hnd2 != hnd || !gen2 || gen2 == gen1)
+		return false;
+
+	if (LEventSinkMap::Dispatch.PostEventToSink(hnd, gen1, 102))
+		return false;
+	if (b.LastMsg != 0)
+		return false;
+
+	if (!LEventSinkMap::Dispatch.PostEventToSink(hnd, gen2, 103))
+		return false;
+	if (b.LastMsg != 103)
+		return false;
+
+	if (!LEventSinkMap::Dispatch.RemoveSink(hnd))
+		return false;
+
+	return true;
+}
+
 #define UnitTestFail()	{ if (Callback) Callback(false); return; }
 #define UnitTestPass()	{ if (Callback) Callback(true); return; }
 
@@ -75,6 +131,7 @@ struct UnitTestState :
 
 	// Wrappers for protected elements:
 	LArray<LMailStore> &GetFolders() { return App->Folders; }
+	ScribeWndPrivate *Priv() { return App->d; }
 	void UnLoadFolders()
 	{
 		OldOpts = App->d->Options;
@@ -356,7 +413,10 @@ struct ThreadingRegressionTest : public ScribeUnitTest
 	void Run(std::function<void(bool)> callback) override
 	{
 		callback(BayesianFilter::TestThreadSynchronization(s->App) &&
-				 GpgConnector::TestPendingJobs());
+				 GpgConnector::TestPendingJobs() &&
+				 GpgConnector::TestJobGeneration() &&
+				 TestEventSinkGeneration() &&
+				 TestImageResizeJobGeneration());
 	}
 };
 
@@ -407,6 +467,8 @@ struct MimeTreeTest : public ScribeUnitTest
 	{
 		if (!status)
 			LgiTrace("%s:%i - %s failed: %s\n", _FL, GetClass(), errMsg);
+		else
+			LgiTrace("%s - %s passed\n", GetClass(), errMsg);
 		if (callback)
 			callback(status);
 	}
@@ -543,6 +605,179 @@ struct MimeTreeTest : public ScribeUnitTest
 	}
 };
 
+// Integration test for script downloads (docs/threading-issues.md issue 1):
+// runs the full GetUri path through the script engine, tracks the download in
+// d->ScriptDownloads, and verifies shutdown coordination.
+struct ScriptDownloadTest : public ScribeUnitTest
+{
+	UnitTestState *s;
+	std::function<void(bool)> Callback;
+	LStringPipe Pipe;
+	LStream *SavedConsole = NULL;
+	LScript *TestScript = NULL;
+	std::weak_ptr<int> SavedLifetime;
+	LString Output;
+	int step = 0;
+	int idlePulses = 0;
+
+	ScriptDownloadTest(UnitTestState *state) : s(state)
+	{
+		Timeout = 10000;
+	}
+
+	const char *GetClass() { return "ScriptDownloadTest"; }
+
+	static constexpr const char *ScriptSource =
+		"function cb(App, Uri, Result, Data, UserData)\n"
+		"{\n"
+		"	if (Result)\n"
+		"		Print(\"cb_ok:\" + UserData + \"\\n\");\n"
+		"	else\n"
+		"		Print(\"cb_fail:\" + UserData + \"\\n\");\n"
+		"}\n"
+		"function u1(App, Uri, Result, Data, UserData) { cb(App, Uri, Result, Data, UserData); }\n"
+		"function u2(App, Uri, Result, Data, UserData) { cb(App, Uri, Result, Data, UserData); }\n"
+		"function u3(App, Uri, Result, Data, UserData) { cb(App, Uri, Result, Data, UserData); }\n";
+
+	void OnComplete(bool status, const char *errMsg)
+	{
+		if (!status)
+			LgiTrace("%s:%i - %s failed: %s\n", _FL, GetClass(), errMsg);
+		Cleanup();
+		if (Callback)
+			Callback(status);
+	}
+
+	void Cleanup()
+	{
+		auto d = s->Priv();
+
+		if (SavedConsole)
+		{
+			d->Engine->SetConsole(SavedConsole);
+			SavedConsole = NULL;
+		}
+
+		if (!SavedLifetime.expired())
+		{
+			if (auto l = SavedLifetime.lock())
+				d->ScriptDownloadLifetime = l;
+			SavedLifetime = std::weak_ptr<int>();
+		}
+
+		if (TestScript)
+		{
+			d->Scripts.Delete(TestScript);
+			delete TestScript;
+			TestScript = NULL;
+		}
+	}
+
+	bool StartDownload(const char *uri, const char *userData)
+	{
+		LScriptArguments Args(NULL);
+		Args.Add(new LVariant(uri));
+		Args.Add(new LVariant(userData));
+		Args.Add(new LVariant(userData)); // GetUri third argument is UserData
+		if (!s->App->CallMethod("GetUri", Args))
+			return false;
+		return Args.GetReturn()->CastInt32() != 0;
+	}
+
+	bool HasOutput(const char *marker)
+	{
+		return strstr(Output.Get(), marker) != NULL;
+	}
+
+	void Run(std::function<void(bool)> cb)
+	{
+		Callback = cb;
+		auto d = s->Priv();
+
+		// Print() writes to the engine console stream, so capture it here.
+		if (!d->Engine)
+			return OnComplete(false, "no script engine");
+		SavedConsole = d->Engine->GetConsole();
+		if (!SavedConsole)
+			return OnComplete(false, "script engine has no console");
+		d->Engine->SetConsole(&Pipe);
+
+		TestScript = new LScript;
+		if (!d->Engine->Compile(TestScript->Code, LScribeScript::Inst, ScriptSource, "unittest", NULL))
+			return OnComplete(false, "failed to compile test script");
+		d->Scripts.Add(TestScript);
+		if (d->Scripts.Length() == 0)
+			return OnComplete(false, "failed to add test script");
+
+		if (!StartDownload("http://127.0.0.1:1/u1", "u1"))
+			return OnComplete(false, "GetUri failed to start download");
+		if (d->ScriptDownloads.Length() != 1)
+			return OnComplete(false, "download is not tracked");
+
+		step = 1;
+	}
+
+	void OnPulse()
+	{
+		Output += Pipe.Pop();
+		auto d = s->Priv();
+
+		switch (step)
+		{
+			case 1: // Wait for the worker to finish, reap, and callback on the app thread
+			{
+				if (!HasOutput("cb_fail:u1"))
+					break;
+				d->ReapScriptDownloads();
+				if (d->ScriptDownloads.Length() != 0)
+					return OnComplete(false, "download not reaped after completion");
+				step = 2;
+				break;
+			}
+
+			case 2: // Shutdown coordination
+			{
+				SavedLifetime = d->ScriptDownloadLifetime;
+				if (!StartDownload("http://127.0.0.1:1/u2", "u2"))
+					return OnComplete(false, "GetUri failed before shutdown");
+				if (d->ScriptDownloads.Length() != 1)
+					return OnComplete(false, "shutdown download is not tracked");
+
+				d->ReapScriptDownloads(true);
+				if (d->ScriptDownloadLifetime)
+					return OnComplete(false, "lifetime not reset on shutdown");
+				if (d->ScriptDownloads.Length() != 0)
+					return OnComplete(false, "download not reaped on shutdown");
+
+				if (StartDownload("http://127.0.0.1:1/u3", "u3"))
+					return OnComplete(false, "GetUri ran during shutdown");
+
+				idlePulses = 4; // allow any pre-shutdown callback event to drain
+				step = 3;
+				break;
+			}
+
+			case 3:
+			{
+				if (--idlePulses <= 0)
+				{
+					if (HasOutput("u2") || HasOutput("u3"))
+						return OnComplete(false, "callback fired during shutdown");
+					return OnComplete(true, "success");
+				}
+				break;
+			}
+		}
+
+		ScribeUnitTest::OnPulse();
+	}
+
+	void OnTimeout()
+	{
+		OnComplete(false, "timed out");
+	}
+};
+
 UnitTestState::UnitTestState(ScribeWnd *app, std::function<void(bool)> callback) :
 	LView::ViewEventTarget(app, M_UNIT_TEST_TICK),
 	LThread("UnitTestState"),
@@ -555,6 +790,7 @@ UnitTestState::UnitTestState(ScribeWnd *app, std::function<void(bool)> callback)
 	Tests.Add(new LibraryTest(this));
 	Tests.Add(new RemoteCalendarDispatchTest(this));
 	Tests.Add(new ThreadingRegressionTest(this));
+	Tests.Add(new ScriptDownloadTest(this));
 
 	LgiTrace("%s:%i - Starting with " LPrintfInt64 " unit tests.\n", _FL, Tests.Length());
 	Run();

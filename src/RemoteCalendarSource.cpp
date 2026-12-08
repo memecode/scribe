@@ -230,7 +230,7 @@ RemoteCalendarSource::RemoteCalendarSource(ScribeWnd *a, const char *id) :
 	if (!EventId)
 	{
 		LgiTrace("%s:%i - Remote calendar event IDs exhausted.\n", _FL);
-		std::abort();
+		LAssert(!"Remote calendar event IDs exhausted.");
 	}
 
 	d = new RemoteCalendarSourcePriv(this);
