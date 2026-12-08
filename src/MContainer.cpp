@@ -29,7 +29,7 @@ MContainer::~MContainer()
 	while (Children.Length())
 	{
 	    MContainer *c = Children[0];
-		LAssert(LgiCanReadMemory(c, 1));
+		LAssert(LCanReadMemory(c, 1));
 		c->Parent = 0;
 		Children.DeleteAt(0);
 	}
