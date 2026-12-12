@@ -89,6 +89,9 @@ public:
 	int				LastLayout = 0;
 	LAutoPtr<LOptionsFile> Options;
 	bool			OptionsLoaded = false;
+	bool			ForwardedToInstance = false;
+	bool			OptionsNeedRecovery = false;
+	bool			OptionsFromLegacy = false;
 	HttpImageThread	*ImageLoader = NULL;
 	int				LastMinute = -1, LastHour = -1;
 	LArray<LDataEventsI*> Store3EventCallbacks;

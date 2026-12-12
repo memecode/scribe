@@ -39,6 +39,7 @@
 #include "ScribeInc.h"
 #include "ScribeUtils.h"
 #include "ScribeDefs.h"
+#include "ScribeIpc.h"
 #include "DomType.h"
 
 // Defines
@@ -2488,6 +2489,10 @@ public:
 	//
 	// See also OnCommandLineEvent.
 	void			OnCommandLine();
+	void			OnIpcRequest(const ScribeIpc::Request &request);
+	void			ProcessCommandLine(const ScribeIpc::Request *request);
+	void			ReceiveFilesWithOptions(LArray<const char*> &files, bool hasSend,
+											const LString &send, bool hasPrint, const LString &pages);
 
 	void			AddThingSrc(ScribeFolder *src);
 	void			RemoveThingSrc(ScribeFolder *src);

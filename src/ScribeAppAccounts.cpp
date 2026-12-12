@@ -139,9 +139,101 @@ void ScribeWnd::OnCommandLineEvent(CmdLineEvent event)
 //  -o                  : Load the following options file
 //  -u                  : Load the following URL/file
 //
-void ScribeWnd::OnCommandLine()
+static bool ResolveIpcPath(const LString &path, const LString &directory, LString &resolved)
+{
+	if (!path.Length())
+	{
+		resolved.Empty();
+		return true;
+	}
+	const char *p = path.Get();
+	const char *dir = directory.Get();
+	#if WINNATIVE
+	if (path.Length() >= 2 && (p[0] == '\\' || p[0] == '/') &&
+		(p[1] == '\\' || p[1] == '/'))
+	{
+		resolved = path;
+		return true;
+	}
+	if (path.Length() >= 2 && p[1] == ':')
+	{
+		if (path.Length() >= 3 && (p[2] == '\\' || p[2] == '/'))
+		{
+			resolved = path;
+			return true;
+		}
+		if (directory.Length() < 2 || dir[1] != ':' ||
+			tolower(static_cast<unsigned char>(dir[0])) != tolower(static_cast<unsigned char>(p[0])))
+			return false;
+		resolved = LString::Fmt("%s\\%s", dir, p + 2);
+		return true;
+	}
+	if (p[0] == '\\' || p[0] == '/')
+	{
+		if (directory.Length() < 2 || dir[1] != ':')
+			return false;
+		resolved = LString::Fmt("%c:%s", dir[0], p);
+		return true;
+	}
+	resolved = LString::Fmt("%s\\%s", dir, p);
+	#else
+	resolved = p[0] == '/' ? path : LString::Fmt("%s/%s", dir, p);
+	#endif
+	return true;
+}
+
+void ScribeWnd::OnIpcRequest(const ScribeIpc::Request &request)
 {
 	THREAD_UNSAFE();
+
+	if (!(request.GetOption("m") && request.GetOption("f")))
+	{
+		LString::Array paths;
+		for (size_t i = 0; i < request.Arguments.Length(); ++i)
+		{
+			const auto &argument = request.Arguments.ItemAt(i);
+			LString path;
+			if (!ResolveIpcPath(argument, request.WorkingDirectory, path))
+			{
+				LgiMsg(this, "Unable to resolve the forwarded path: %s", AppName, MB_OK, argument.Get());
+				continue;
+			}
+			if (path && LFileExists(path))
+				paths.New() = path;
+		}
+		if (paths.Length())
+		{
+			LString send, pages;
+			bool hasSend = request.GetOption("send", &send);
+			bool hasPrint = request.GetOption("p", &pages);
+			LArray<const char*> files;
+			for (const auto &path : paths)
+				files.Add(path.Get());
+			ReceiveFilesWithOptions(files, hasSend, send, hasPrint, pages);
+		}
+	}
+
+	ProcessCommandLine(&request);
+	if (GetZoom() == LZoomMin)
+		SetZoom(LZoomNormal);
+	Visible(true);
+}
+
+void ScribeWnd::OnCommandLine()
+{
+	ProcessCommandLine(nullptr);
+}
+
+void ScribeWnd::ProcessCommandLine(const ScribeIpc::Request *request)
+{
+	THREAD_UNSAFE();
+
+	auto option = [request](const char *name, LString *value = nullptr)
+	{
+		if (!request)
+			return value ? LAppInst->GetOption(name, *value) : LAppInst->GetOption(name);
+		return request->GetOption(name, value);
+	};
 
 	//LgiTrace("CmdLine: %S\n", GetCommandLineW());
 
@@ -151,29 +243,61 @@ void ScribeWnd::OnCommandLine()
 	Visible(true);
 	
 	bool CreateMail = false;
-	CreateMail = LAppInst->GetOption("m", Str);
+	CreateMail = option("m", &Str);
 	if (!CreateMail)
-		CreateMail = LAppInst->GetOption("t", Str);
+		CreateMail = option("t", &Str);
 	// LgiTrace("%s:%i - CreateMail=%i Str=%s\n", _FL, CreateMail, Str.Get());
 	
-	bool HasFile = LAppInst->GetOption("f", File);
+	bool HasFile = option("f", &File);
+	if (request && File)
+	{
+		LString resolved;
+		if (!ResolveIpcPath(File.Get(), request->WorkingDirectory, resolved))
+		{
+			LgiMsg(this, "Unable to resolve the forwarded path: %s", AppName, MB_OK, File.Get());
+			return;
+		}
+		File = resolved;
+	}
 	if (!CreateMail)
 		CreateMail = HasFile;
 
 	LString OpenArg;
-	if (LAppInst->GetOption("u", OpenArg) &&
+	if (option("u", &OpenArg) &&
 		OpenArg)
 	{
 		LUri u(OpenArg);
-		if (u.sProtocol)
+		#if WINNATIVE
+		bool drivePath = OpenArg.Length() >= 2 && OpenArg[1] == ':';
+		#else
+		bool drivePath = false;
+		#endif
+		if (u.sProtocol && !drivePath)
 		{
 			OnUrl(OpenArg);
 		}
-		else if (LFileExists(OpenArg))
+		else
 		{
-			LArray<const char*> Files;
-			Files.Add(OpenArg);
-			OnReceiveFiles(Files);
+			LString path = OpenArg;
+			if (request && !ResolveIpcPath(OpenArg.Get(), request->WorkingDirectory, path))
+			{
+				LgiMsg(this, "Unable to resolve the forwarded path: %s", AppName, MB_OK, OpenArg.Get());
+				return;
+			}
+			if (LFileExists(path))
+			{
+				LArray<const char*> Files;
+				Files.Add(path);
+				if (request)
+				{
+					LString send, pages;
+					bool hasSend = option("send", &send);
+					bool hasPrint = option("p", &pages);
+					ReceiveFilesWithOptions(Files, hasSend, send, hasPrint, pages);
+				}
+				else
+					OnReceiveFiles(Files);
+			}
 		}
 	}
 
@@ -181,15 +305,16 @@ void ScribeWnd::OnCommandLine()
 	if (CreateMail && Str)
 	{
 		// strip off quotes if needed
-		char *In = Str, *Out = Str;
-		for (; In && *In; In++)
+		if (!request)
 		{
-			if (!strchr("\'\"", *In))
+			char *In = Str, *Out = Str;
+			for (; In && *In; In++)
 			{
-				*Out++ = *In;
+				if (!strchr("\'\"", *In))
+					*Out++ = *In;
 			}
+			*Out++ = 0;
 		}
-		*Out++ = 0;
 
 		// create object
 		NewEmail = dynamic_cast<Mail*>(CreateItem(MAGIC_MAIL, NULL, false));
@@ -199,7 +324,7 @@ void ScribeWnd::OnCommandLine()
 			mt.Apply(NewEmail);
 
 			// cc's?
-			if (LAppInst->GetOption("c", Str))
+			if (option("c", &Str))
 			{
 				SetRecipients(this, Str, NewEmail->GetObject()->GetList(FIELD_TO), MAIL_ADDR_CC);
 			}
@@ -207,7 +332,7 @@ void ScribeWnd::OnCommandLine()
 			// attach a file?
 			if (File)
 			{
-				if (LAppInst->GetOption("b"))
+				if (option("b"))
 				{
 					// attach as a binary file
 					NewEmail->AttachFile(this, &File[0]);
@@ -222,16 +347,16 @@ void ScribeWnd::OnCommandLine()
 			}
 
 			// subject?
-			if (LAppInst->GetOption("s", Str))
+			if (option("s", &Str))
 			{
 				NewEmail->SetSubject(Str);
 			}
 
 			// Send now or later?
-			if (LAppInst->GetOption("n"))
+			if (option("n"))
 			{
 				// Check for exit after send option
-				d->ExitAfterSend = LAppInst->GetOption("exit");
+				d->ExitAfterSend = option("exit");
 				
 				// now
 				NewEmail->SetFlags(MAIL_CREATED | MAIL_READY_TO_SEND | NewEmail->GetFlags());
@@ -254,7 +379,7 @@ void ScribeWnd::OnCommandLine()
 
 	// Pop3 on startup option
 	LVariant n;
-	if (GetOptions()->GetValue(OPT_Pop3OnStart, n) && n.CastInt32())
+	if (!request && GetOptions()->GetValue(OPT_Pop3OnStart, n) && n.CastInt32())
 	{
 		OnCommand(IDM_RECEIVE_MAIL, 0, NULL);
 	}
@@ -1028,9 +1153,10 @@ void ScribeWnd::OnPulseSecond()
 	Prof.Add("Instance handling");
 	#endif
 
-	if (Ipc && Ipc->OnPulse())
+	auto readyForIpc = (d->CmdLineEvents & ((1 << IpcEvent) | (1 << StartupEvent))) ==
+					   ((1 << IpcEvent) | (1 << StartupEvent));
+	if (readyForIpc && Ipc && Ipc->OnPulse([this]() { OnCommandLine(); }))
 	{
-		OnCommandLine();
 		if (GetZoom() == LZoomMin)
 			SetZoom(LZoomNormal);
 		Visible(true);
@@ -2369,14 +2495,22 @@ void ScribeWnd::OnReceiveFiles(LArray<const char*> &Files)
 {
 	THREAD_UNSAFE();
 
+	LString send, pages;
+	bool hasSend = LAppInst->GetOption("send", send);
+	bool hasPrint = LAppInst->GetOption("p", pages);
+	ReceiveFilesWithOptions(Files, hasSend, send, hasPrint, pages);
+}
+
+void ScribeWnd::ReceiveFilesWithOptions(LArray<const char*> &Files, bool HasSend,
+									   const LString &sSend, bool HasPrint, const LString &sPages)
+{
+	THREAD_UNSAFE();
+
 	int UnknownFormats = 0;
 	int64 Period = LCurrentTime() - LastDrop;
 
 	if (Period > 500) // Lock out drops within 500ms of an LGI drop
 	{
-		LString sSend, sPages;
-		bool HasSend = LAppInst->GetOption("send", sSend);
-		bool HasPrint = LAppInst->GetOption("p", sPages);
 		LArray<Mail*> NewMail;
 
 		for (unsigned i=0; i<Files.Length(); i++)

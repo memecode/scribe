@@ -702,6 +702,9 @@ ScribeWnd::ScribeWnd() :
 			Type = d->GetInstallMode();
 	}
 
+	if (ScribeState == ScribeExiting)
+		return;
+
 	#ifdef HAIKU
 		// The event loop for this window won't start till the constructor finishes...
 		// And that is needed for the load mail stores state, so start the thread here:
@@ -750,7 +753,11 @@ void ScribeWnd::Construct1()
 		return;
 	}
 	if (!d->OptionsLoaded)
+	{
 		LoadOptions();
+		if (ScribeState == ScribeExiting)
+			return;
+	}
 	OptionsDefaults();
 
 	#ifdef LINUX
@@ -1206,13 +1213,20 @@ ScribeWnd::~ScribeWnd()
 {
 	d->ReapScriptDownloads(true);
 	LAppInst->AppWnd = 0;
+	if (d->ForwardedToInstance)
+	{
+		DeleteObj(Ipc);
+		DeleteObj(d);
+		return;
+	}
 	SearchView = NULL;
 	ScribeState = ScribeExiting;
 	LScribeScript::Inst->ShowScriptingWindow(false);
 
 	// Other cleanup...
 	ClearTempPath();
-	DeleteObj(Ipc);
+	if (Ipc)
+		Ipc->StopListening();
 	SetPulse();
 
 	// Save anything thats still dirty in the folders...
@@ -1263,6 +1277,7 @@ ScribeWnd::~ScribeWnd()
 	// they might still be using SSL functions, e.g. an IMAP/SSL connect.
 	EndSSL();
 
+	DeleteObj(Ipc);
 	DeleteObj(d);
 }
 
@@ -3119,35 +3134,13 @@ bool ScribeWnd::ScanForOptionsFiles(LArray<OptionsInfo> &Files, const char *Base
 				d->Options = Files[i].Load();
 				if (d->Options)
 				{
-					// Lets rename this baby back to the real filename
 					LString Xml = OptionsFileName;
 					Xml += ".xml";
 					LFile::Path Normal(Root.c_str(), Xml);
-					if (Normal.Exists())
-						FileDev->Delete(Normal.c_str());
-					
 					d->Options->SetFile(Normal.c_str());
-					d->Options->SerializeFile(true); // sets to clean after changing filename.
+					d->OptionsNeedRecovery = true;
 				}
 			}
-		}
-	}
-
-	if (d->Options)
-	{
-		// Load OK: Clear out any old options files...
-		#if DEBUG_OPTS_SCAN
-		LgiTrace("%s:%i - Files.len=" LPrintfSizeT "\n", _FL, Files.Length());
-		#endif
-		while (Files.Length() > 6)
-		{
-			auto Idx = Files.Length() - 1;
-			auto &f = Files[Idx];
-			#if DEBUG_OPTS_SCAN
-			LgiTrace("%s:%i - Delete '%s'\n", _FL, f.File.Get());
-			#endif
-			FileDev->Delete(f.File);
-			Files.DeleteAt(Idx);
 		}
 	}
 
@@ -3166,12 +3159,9 @@ bool ScribeWnd::IsUnitTest = false;
 // check for the old location and move it....
 bool ScribeWnd::LinuxMigrate()
 {
-	LArray<OptionsInfo> Files;
-
 	const char *OldPath = "~/.Scribe";
 	const char *DontMigrate = ".dont-migrate";
-	if (!d->Options &&
-		ScanForOptionsFiles(Files, OldPath))
+	if (d->Options && d->OptionsFromLegacy)
 	{
 		auto NewConfig = LGetSystemPath(LSP_APP_CONFIG);
 		auto NewData   = LGetSystemPath(LSP_APP_DATA);
@@ -3227,13 +3217,25 @@ bool ScribeWnd::LinuxMigrate()
 					break;
 				case 1: // Yes
 				{
+					auto leaf = LGetLeaf(d->Options->GetFile());
+					LFile::Path destination(NewConfig, leaf);
+					LError ipcError;
+					if (!Ipc || !Ipc->AddProfile(destination.c_str(), ipcError))
+					{
+						LgiMsg(this, "Cannot migrate the profile: %s", AppName, MB_OK, ipcError.ToString().Get());
+						break;
+					}
 					LDirectory inDir;
 					int errors = 0;
+					bool movedOptions = false;
 					LStringPipe errLog;
 					for (auto b=inDir.First(LFile::Path(OldPath).Absolute().c_str()); b; b=inDir.Next())
 					{
 						LString outDir;
 						auto name = inDir.GetName();
+						auto nameLength = strlen(name);
+						if (nameLength >= 5 && !Stricmp(name + nameLength - 5, ".lock"))
+							continue;
 						if (!Strnicmp(name, "ScribeOptions", 13))
 						{
 							// Options file -> config
@@ -3306,8 +3308,15 @@ bool ScribeWnd::LinuxMigrate()
 									err.ToString().Get());
 								errors++;
 							}
+							else if (!Stricmp(name, leaf))
+								movedOptions = true;
 						}
 					}	// dir loop
+					if (movedOptions)
+					{
+						d->Options->SetFile(destination.c_str());
+						d->SetInstallMode(LOptionsFile::DesktopMode);
+					}
 					
 					if (errors > 0)
 					{
@@ -3338,7 +3347,11 @@ bool ScribeWnd::LoadOptions()
 	LArray<OptionsInfo> Files;
 
 	#ifdef LINUX
-	LinuxMigrate();
+	if (!d->Options && ScanForOptionsFiles(Files, "~/.Scribe"))
+	{
+		d->OptionsFromLegacy = true;
+		d->SetInstallMode(LOptionsFile::DesktopMode);
+	}
 	#endif
 
 	// Now look in the application install folder
@@ -3375,14 +3388,21 @@ bool ScribeWnd::LoadOptions()
 						// LgiTrace("%s:%i - Ipc.OnLoad=%i\n", _FL, status);
 						if (status)
 						{
+							d->FakeIpcEvent = false;
 							Visible(true);
 							OnCommandLineEvent(IpcEvent);
 						}
 						else
 						{
 							// auto s = ScribeState;
+							#if !WINNATIVE
+							d->ForwardedToInstance = ScribeState == ScribeConstructing;
+							#endif
 							ScribeState = ScribeExiting;
-							LCloseApp();
+							#if defined(LINUX) && defined(__GTK_H__)
+							if (Gtk::gtk_main_level() > 0)
+							#endif
+								LCloseApp();
 							// Args have been passed on to running instance.
 						}
 					});
@@ -3395,6 +3415,42 @@ bool ScribeWnd::LoadOptions()
 
 	if (ScribeState == ScribeExiting)
 		return false;
+
+	if (d->Options && d->OptionsNeedRecovery)
+	{
+		auto file = d->Options->GetFile();
+		if ((LFileExists(file) && !FileDev->Delete(file)) ||
+			!d->Options->SerializeFile(true))
+		{
+			LgiMsg(this, "Unable to recover the options file: %s", AppName, MB_OK, file);
+			d->ForwardedToInstance = ScribeState == ScribeConstructing;
+			ScribeState = ScribeExiting;
+			#if defined(LINUX) && defined(__GTK_H__)
+			if (Gtk::gtk_main_level() > 0)
+			#endif
+				LCloseApp();
+			return false;
+		}
+		d->OptionsNeedRecovery = false;
+	}
+
+	if (d->Options)
+	{
+		while (Files.Length() > 6)
+		{
+			auto index = Files.Length() - 1;
+			FileDev->Delete(Files[index].File);
+			Files.DeleteAt(index);
+		}
+	}
+
+	#ifdef LINUX
+	if (d->OptionsFromLegacy)
+	{
+		LinuxMigrate();
+		d->OptionsFromLegacy = false;
+	}
+	#endif
 
 	// Open file and load..
 	if (!Load &&
