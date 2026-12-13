@@ -3,6 +3,11 @@
 <head>
 	<title>Scribe Help</title>
 	<link rel="stylesheet" type="text/css" href="help.css">
+	<style>
+		li.spacing {
+			margin-bottom: 1em;
+		}
+	</style>
 </head>
 <body>
 	<div style="position: fixed; height: 100%; width: 190px;">
@@ -114,18 +119,18 @@
 			<p/>
 			The available actions are:
 			<ul>
-				<li> <div class=action>Move to folder</div>
+				<li class="spacing"> <div class=action>Move to folder</div>
 					Moves the email to the specified folder. Select the destination folder with "...".
-				<li> <div class=action>Delete</div>
+				<li class="spacing"> <div class=action>Delete</div>
 					Deletes the email. Use the "..." button to configure where to delete from, either
 					local folders, the server or both.
-				<li> <div class=action>Print</div>
+				<li class="spacing"> <div class=action>Print</div>
 					Prints the email using the current Printer setup (File → Print Setup).
-				<li> <div class=action>Play Sound</div>
+				<li class="spacing"> <div class=action>Play Sound</div>
 					Plays the specified sound. Select a sound with "...".
-				<li> <div class=action>Open Email</div>
+				<li class="spacing"> <div class=action>Open Email</div>
 					Opens the email in it's own window.
-				<li> <div class=action>Execute Process</div>
+				<li class="spacing"> <div class=action>Execute Process</div>
 					Executes a program, optionally with parts of the email as arguments. The program
 					executed is given by the argument field. The format of the argument field is the same
 					as an email template, in that fields are enclosed by &lt;? field_name ?&gt;. Available
@@ -139,18 +144,18 @@
 					You have to quote the argument to 'file' or the DOM name parsing will turn into a literal before it gets
 					passed to the code that handles wrapping the value as a 'file'. Which is normally not what you want.
 					The file will remain at that location until Scribe is exited, at which point it will be deleted.
-				<li> <div class=action>Set Colour</div>
+				<li class="spacing"> <div class=action>Set Colour</div>
 					Sets the mark colour of the message.
-				<li> <div class=action>Set Read</div>
+				<li class="spacing"> <div class=action>Set Read</div>
 					Set the message read. This will mean it doesn't show up in the new mail list.
-				<li> <div class=action>Set Label</div>
+				<li class="spacing"> <div class=action>Set Label</div>
 					Sets the label of the message.
-				<li> <div class=action>Empty Folder</div>
+				<li class="spacing"> <div class=action>Empty Folder</div>
 					Empties the folder given in the argument.
-				<li> <div class=action>Mark As Spam</div>
+				<li class="spacing"> <div class=action>Mark As Spam</div>
 					Deletes the email as spam. Which is the same as hitting the spam button on the main window's
 					toolbar.
-				<li> <div class=action>Reply</div>
+				<li class="spacing"> <div class=action>Reply</div>
 					Replies to the email with a given template. To setup a template, create a new mail in the 
 					/Templates folder by right clicking on the folder in the tree view and selecting "New Mail". 
 					Then fill out the body of the message you want to use as a reply and save the template. 
@@ -161,19 +166,19 @@
 		<pre>Dear &lt;? mail.from.name ?&gt;,
 I received your email on &lt;? mail.datereceived ?&gt;, thanks.
 </pre>
-				<li> <div class=action>Forward</div>
+				<li class="spacing"> <div class=action>Forward</div>
 					Forwards the email on to a new recipient. Click the "..." button to set optional parameters. Otherwise
 					just enter the email address to forward to. The forward action can also use a template and 
 					DOM fields like the reply action described above.
-				<li> <div class=action>Bounce</div>
+				<li class="spacing"> <div class=action>Bounce</div>
 					Bounces the email to the address specified in the argument box as if the message had orginally come
 					from the first sender instead of yourself. Which means that any reply your recipient sends will go
 					to the original sender, not you.
-				<li> <div class=action>Save Attachment(s)</div>
+				<li class="spacing"> <div class=action>Save Attachment(s)</div>
 					Saves some or all of the attachments to a folder outside the mail storage. Click the "..." button
 					to specify the folder to save to and the types of files to save. Use "*" to match all files, or
 					use something like "*.gif *.jpg *.png" to match a subset of files.
-				<li> <div class=action>Delete Attachment(s)</div>
+				<li class="spacing"> <div class=action>Delete Attachment(s)</div>
 					This action deletes attachments from an email. The argument specifies the types of files to 
 					delete. This can be "*" to match all files, or
 					something like "*.gif *.jpg *.png" to match a subset of files.

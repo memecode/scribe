@@ -3029,16 +3029,18 @@ LAutoString Filter::DescribeHtml()
 			"pre { color: green; }\n"
 			"</style></title>\n"
 			"<body style='background: ThreeDFace;'>\n"
-			"Name: %s<br>\n", GetName());
+			"Name: %s<br>\n"
+			"<br>\n", GetName());
 	p.Print("Incoming: %i<br>\n", GetIncoming());
 	p.Print("Outgoing: %i<br>\n", GetOutgoing());
+	p.Print("Internal: %i<br>\n", GetInternal());
 	
 	if (GetConditionsXml())
 	{
 		LAutoPtr<LXmlTag> r = Parse(false);
 		if (r && r->Children.Length())
 		{
-			p.Print("Conditions:<ul>\n");
+			p.Print("<br>\nConditions:<ul>\n");
 			for (auto c: r->Children)
 			{
 				p.Print("<li>");
@@ -3053,7 +3055,7 @@ LAutoString Filter::DescribeHtml()
 		LAutoPtr<LXmlTag> r = Parse(true);
 		if (r && r->Children.Length())
 		{
-			p.Print("Actions:<ul>\n");
+			p.Print("<br>\nActions:<ul>\n");
 			for (auto c: r->Children)
 			{
 				if (!c->IsTag(ELEMENT_ACTION))
@@ -3074,7 +3076,7 @@ LAutoString Filter::DescribeHtml()
 	{
 		LXmlTree t;
 		LAutoString e(t.EncodeEntities(GetScript(), -1, "<>"));
-		p.Print("Script:<pre>%s</pre>\n", e.Get());
+		p.Print("<br>\nScript:<pre>%s</pre>\n", e.Get());
 	}
 	
 	p.Print("</body></html>\n");
