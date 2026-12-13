@@ -184,7 +184,7 @@ private:
 	LThreadEvent JobsReady;
 
 public:	
-	GpgConnectorPriv(bool start = true) : LEventTargetThread("GpgConnectorPriv", false)
+	GpgConnectorPriv(bool start = true) : LEventTargetThread("GpgConPriv", false)
 	{
 		if (start)
 			Run();

@@ -245,7 +245,10 @@ void ScribeWnd::OnNew
 
 					bool FilterNewMail = FilterIncoming;
 					if (auto Account = GetAccountById(m->GetAccountId()))
+					{
+						
 						FilterNewMail &= Account->Receive.FilterIncoming() != 0;
+					}
 
 					if (IsNew && FilterNewMail)
 					{

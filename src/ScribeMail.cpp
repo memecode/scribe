@@ -2030,7 +2030,12 @@ MailUi::MailUi(Mail *item, MailContainer *container) :
 
 		if (Commands.Toolbar)
 		{
-			auto sz = Commands.Toolbar->Y();
+			// Width first, then the height for that width, since nothing has
+			// been laid out yet and Y() is empty until OnLayout pours the toolbar
+			LViewLayoutInfo Inf;
+			Commands.Toolbar->OnLayout(Inf);
+			Commands.Toolbar->OnLayout(Inf);
+			int sz = Inf.Height.Max > 0 ? Inf.Height.Max : Inf.Height.Min;
 			if (sz > 0)
 			{
 				if (ToPanel)
