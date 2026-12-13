@@ -3382,7 +3382,6 @@ bool ScribeWnd::LoadOptions()
 	{
 		// printf("%s:%i - Calling Ipc->OnLoad...\n", _FL);
 		Ipc->OnLoad(d->Options->GetFile(),
-					&d->MulPassword,
 					[this](auto status)
 					{
 						// LgiTrace("%s:%i - Ipc.OnLoad=%i\n", _FL, status);

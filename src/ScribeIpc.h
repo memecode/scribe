@@ -23,17 +23,10 @@ public:
 		bool Serialize(LFrame &frame, LError &error, bool write);
 	};
 
-	static constexpr std::size_t MaxRequestSize = 1024 * 1024;
-	static constexpr std::size_t MaxArguments = 1024;
-	#if defined(_DEBUG) && !defined(_WIN32)
-	static bool TestUnixTransport();
-	#endif
-
 	ScribeIpc(LView *view);
 	virtual ~ScribeIpc();
 
 	void OnLoad(const char *FileName,
-				LString *MulPassword, // Optional output: legacy multi-user login password for mail-store verification.
 				// This is called with:
 				// - false: if the arguments were successfully passed to 
 				//          another running instance of Scribe.

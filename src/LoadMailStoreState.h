@@ -303,12 +303,6 @@ struct LoadMailStoreState : public LView::ViewEventTarget
 		{
 			bool Verified = false;
 
-			if (ValidStr(App->d->MulPassword))
-			{
-				Verified = App->d->MulPassword.Equals(FolderPsw, false);
-				App->d->MulPassword.Empty();
-			}
-
 			if (!Verified)
 			{
 				auto Dlg = new LInput(App, "", LLoadString(IDS_ASK_FOLDER_PASS), AppName, true);

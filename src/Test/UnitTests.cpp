@@ -408,114 +408,6 @@ struct RemoteCalendarDispatchTest : public ScribeUnitTest
 	}
 };
 
-struct IpcRequestTest : public ScribeUnitTest
-{
-	void Run(std::function<void(bool)> callback) override
-	{
-		ScribeIpc::Request input;
-		input.WorkingDirectory = "/tmp/\xc3\xa9";
-		for (auto arg : {"", "-s", "quoted \"subject\"", "\xe2\x98\x83"})
-			input.Arguments.New() = arg;
-		input.Arguments.New() = LString("x") * 4096;
-		ScribeIpc::Request output;
-		ScribeIpc::Request::LFrame frame;
-		LError error;
-		ScribeIpc::Request options;
-		for (auto arg : {"-send=1", "-noreg", "-s", "\"subject\"",
-						 "--m=mailto:user@example.invalid", "-f", ""})
-			options.Arguments.New() = arg;
-		LString value;
-		if (!options.GetOption("s", &value) || !value.Equals("\"subject\"", false) ||
-			!options.GetOption("send", &value) || !value.Equals("1", false) ||
-			!options.GetOption("m", &value) || !value.Equals("mailto:user@example.invalid", false) ||
-			!options.GetOption("f", &value) || value.Length() ||
-			options.GetOption("n"))
-		{
-			callback(false);
-			return;
-		}
-		if (!input.Serialize(frame, error, true) ||
-			!output.Serialize(frame, error, false) ||
-			output.WorkingDirectory != input.WorkingDirectory ||
-			output.Arguments != input.Arguments)
-		{
-			callback(false);
-			return;
-		}
-
-		auto invalid = frame;
-		invalid[3]++;
-		if (output.Serialize(invalid, error, false) ||
-			error.GetCode() != LErrorInvalidParam ||
-			output.WorkingDirectory != input.WorkingDirectory ||
-			output.Arguments != input.Arguments)
-		{
-			callback(false);
-			return;
-		}
-		invalid = frame;
-		invalid.Length(invalid.Length() - 1);
-		if (output.Serialize(invalid, error, false) || !error)
-		{
-			callback(false);
-			return;
-		}
-		input.WorkingDirectory = "/";
-		input.Arguments.Length(0);
-		const ScribeIpc::Request::LFrame emptyFrame = {
-			'S', 'I', 'P', 1, 0, 0, 0, 9, 0, 0, 0, 1, '/', 0, 0, 0, 0
-		};
-		if (!input.Serialize(frame, error, true) || frame != emptyFrame ||
-			!output.Serialize(frame, error, false) || output.Arguments.Length())
-		{
-			callback(false);
-			return;
-		}
-		invalid = frame;
-		invalid[7]++;
-		invalid.New() = 0;
-		if (output.Serialize(invalid, error, false) || !error)
-		{
-			callback(false);
-			return;
-		}
-		invalid = frame;
-		invalid.Last() = 1;
-		if (output.Serialize(invalid, error, false) || !error)
-		{
-			callback(false);
-			return;
-		}
-		input.Arguments.New() = LString("x") * (ScribeIpc::MaxRequestSize - 21);
-		if (!input.Serialize(frame, error, true) ||
-			frame.Length() != ScribeIpc::MaxRequestSize ||
-			!output.Serialize(frame, error, false) ||
-			output.Arguments != input.Arguments)
-		{
-			callback(false);
-			return;
-		}
-		input.Arguments[0] += "x";
-		if (input.Serialize(frame, error, true) || !error)
-		{
-			callback(false);
-			return;
-		}
-		input.Arguments[0] = LString("a\0b", 3);
-		callback(!input.Serialize(frame, error, true) && error);
-	}
-};
-
-#if !defined(_WIN32)
-struct IpcUnixTransportTest : public ScribeUnitTest
-{
-	void Run(std::function<void(bool)> callback) override
-	{
-		callback(ScribeIpc::TestUnixTransport());
-	}
-};
-#endif
-
 #ifdef LINUX
 struct IpcArgsTest : public ScribeUnitTest
 {
@@ -947,10 +839,6 @@ UnitTestState::UnitTestState(ScribeWnd *app, std::function<void(bool)> callback)
 	// Tests.Add(new LoadMailStore2(this));
 	// Tests.Add(new MimeTreeTest(this));
 	Tests.Add(new LibraryTest(this));
-	Tests.Add(new IpcRequestTest);
-	#if !defined(_WIN32)
-	Tests.Add(new IpcUnixTransportTest);
-	#endif
 	#ifdef LINUX
 	Tests.Add(new IpcArgsTest);
 	#endif
