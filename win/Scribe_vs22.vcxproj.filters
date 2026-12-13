@@ -535,6 +535,9 @@
     <ClCompile Include="..\..\..\lgi\trunk\src\common\Widgets\richText2\TextBlock.cpp">
       <Filter>Controls/UI\Rte2</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\..\lgi\trunk\src\common\Widgets\richText2\TableBlock.cpp">
+      <Filter>Controls/UI\Rte2</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\libs\Btree\btree.h">

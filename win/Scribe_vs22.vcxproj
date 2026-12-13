@@ -257,6 +257,7 @@ copy Resource.res ..\win\$(OutDir)</Command>
     <ClCompile Include="..\..\..\lgi\trunk\src\common\Widgets\richText2\DivBlock.cpp" />
     <ClCompile Include="..\..\..\lgi\trunk\src\common\Widgets\richText2\RichTextEdit.cpp" />
     <ClCompile Include="..\..\..\lgi\trunk\src\common\Widgets\richText2\RichTextEditPriv.cpp" />
+    <ClCompile Include="..\..\..\lgi\trunk\src\common\Widgets\richText2\TableBlock.cpp" />
     <ClCompile Include="..\..\..\lgi\trunk\src\common\Widgets\richText2\TextBlock.cpp" />
     <ClCompile Include="..\..\..\Lgi\trunk\src\common\Widgets\TimePopup.cpp" />
     <ClCompile Include="..\..\..\Lgi\trunk\src\common\Widgets\ZoomView.cpp" />

@@ -27,6 +27,8 @@ static const char HamWordsFile[]  = "hamwords.idx";
 static const char SpamWordsFile[] = "spamwords.idx";
 static const char WhiteListFile[] = "whitelist.idx";
 
+#undef max
+
 struct LScopedFlag
 {
 	bool &f;
