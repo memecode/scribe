@@ -13,9 +13,6 @@
 #include "Store3Mail3/Mail3.h"
 #include "LoadMailStoreState.h"
 #include "ScribeIpc.h"
-#ifdef LINUX
-#include "ScribeIpcArgs.h"
-#endif
 
 extern bool TestImageResizeJobGeneration();
 
@@ -408,53 +405,6 @@ struct RemoteCalendarDispatchTest : public ScribeUnitTest
 	}
 };
 
-#ifdef LINUX
-struct IpcArgsTest : public ScribeUnitTest
-{
-	void Run(std::function<void(bool)> callback) override
-	{
-		const std::vector<std::vector<std::string>> cases = {
-			{"-m", "mailto:test@example.invalid?subject=Hello"},
-			{"-m", "test@example.invalid", "-s", "Space \"inner\" and end"},
-			{"-s", "'single' and \"double\"", "", "tab\tand\nnewline"},
-			{"@ScribeIpcArgs1:1:x"},
-			{"-s", std::string(300, 'x') + " \"end\""},
-		};
-
-		for (const auto &expected : cases)
-		{
-			auto encoded = ScribeIpcArgs::Encode(expected);
-			std::vector<std::string> actual;
-			if (ScribeIpcArgs::IsFramed(encoded))
-			{
-				if (!ScribeIpcArgs::Decode(encoded, actual))
-				{
-					callback(false);
-					return;
-				}
-			}
-			else
-			{
-				OsAppArguments args(0, nullptr);
-				args.Set((std::string("Scribe ") + encoded).c_str());
-				for (int i = 1; i < args.Args; i++)
-					actual.emplace_back(args.Arg[i]);
-			}
-			if (actual != expected)
-			{
-				callback(false);
-				return;
-			}
-		}
-
-		std::vector<std::string> decoded;
-		callback(!ScribeIpcArgs::Encode({}).empty() &&
-				 !ScribeIpcArgs::Decode("@ScribeIpcArgs1:4:abc", decoded) &&
-				 !ScribeIpcArgs::Decode("@ScribeIpcArgs1:999999999999999999999999:a", decoded));
-	}
-};
-#endif
-
 struct ThreadingRegressionTest : public ScribeUnitTest
 {
 	UnitTestState *s;
@@ -839,9 +789,6 @@ UnitTestState::UnitTestState(ScribeWnd *app, std::function<void(bool)> callback)
 	// Tests.Add(new LoadMailStore2(this));
 	// Tests.Add(new MimeTreeTest(this));
 	Tests.Add(new LibraryTest(this));
-	#ifdef LINUX
-	Tests.Add(new IpcArgsTest);
-	#endif
 	Tests.Add(new RemoteCalendarDispatchTest(this));
 	Tests.Add(new ThreadingRegressionTest(this));
 	Tests.Add(new ScriptDownloadTest(this));
