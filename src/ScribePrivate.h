@@ -265,7 +265,6 @@ class MailUi :
 
 protected:
 	int AddMode = MAIL_ADDR_TO;
-	int Sx = 0, Sy = 0;
 	int CmdAfterResize = 0;
 	bool MetaFieldsDirty = false;
 	bool HtmlCtrlDirty = false;
@@ -369,7 +368,6 @@ public:
 	void OnPaint(LSurface *pDC) override;
 	void OnPulse() override;
 	LMessage::Result OnEvent(LMessage *Msg) override;
-	void OnPosChange() override;
 	int OnCommand(int Cmd, int Event, OsView Window) override;
 	void AttachFile(const char *File);
 	int HandleCmd(int Cmd);

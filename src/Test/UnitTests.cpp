@@ -4,6 +4,7 @@
 #include "lgi/common/Mail.h"
 #include "lgi/common/SpellCheck.h"
 #include "lgi/common/RichTextEdit1.h"
+#include "lgi/common/RichTextEdit2.h"
 #include "lgi/common/ZlibWrapper.h"
 
 #include "Scribe.h"
@@ -494,6 +495,87 @@ struct PreviewHeaderLayoutTest : public ScribeUnitTest
 	}
 };
 
+struct MailTabLayoutTest : public ScribeUnitTest
+{
+	UnitTestState *s;
+
+	MailTabLayoutTest(UnitTestState *state) : s(state) {}
+
+	bool CheckEditor(TRteEditCtrl editor)
+	{
+		LAutoPtr<LDataStoreI> store(s->CreateTestMail3());
+		if (!store)
+			return false;
+
+		auto object = store->Create(MAGIC_MAIL);
+		if (!object)
+			return false;
+
+		object->SetInt(FIELD_FLAGS, MAIL_CREATED);
+		auto mail = new Mail(s->App, object);
+		s->App->SetEditCtrl(editor);
+		auto ui = dynamic_cast<MailUi*>(mail->DoUI());
+		bool ok = ui != nullptr;
+		LTabView *tabs = nullptr;
+		if (ok)
+			ok = ui->GetViewById(IDC_MAIL_UI_TABS, tabs) && tabs;
+
+		if (ok)
+		{
+			for (int round = 0; round < 2 && ok; round++)
+			{
+				if (round)
+				{
+					auto pos = tabs->GetPos();
+					pos.x2 += 37;
+					pos.y2 += 29;
+					tabs->SetPos(pos);
+				}
+
+				tabs->Value(4);
+				auto paddedPage = tabs->GetCurrent()->GetPos();
+				paddedPage.Inset(3, 3);
+				for (int i = 0; i < 4 && ok; i++)
+				{
+					tabs->Value(i);
+					auto page = tabs->GetCurrent();
+					LViewI *content = nullptr;
+					switch (i)
+					{
+						case 0: content = ui->GetDoc(sTextPlain); break;
+						case 1: content = ui->GetDoc(sTextHtml); break;
+						case 2: content = ui->GetAttachments(); break;
+						case 3: ui->GetViewById(IDC_INTERNET_HEADER, content); break;
+					}
+
+					ok = page && content && page->GetPos() == paddedPage;
+					if (ok)
+					{
+						auto expected = page->GetClient();
+						ok = expected.Valid() && content->GetPos() == expected;
+						if (i == 1)
+							ok = ok && (editor == EDIT_RTE1
+								? dynamic_cast<Rte1::LRichTextEdit*>(content) != nullptr
+								: dynamic_cast<Rte2::LRichTextEdit*>(content) != nullptr);
+					}
+				}
+			}
+		}
+
+		delete ui;
+		mail->DecRef();
+		return ok;
+	}
+
+	void Run(std::function<void(bool)> callback) override
+	{
+		auto previous = s->App->GetEditCtrl();
+		bool ok = CheckEditor(EDIT_RTE1) && CheckEditor(EDIT_RTE2);
+		s->App->SetEditCtrl(previous);
+		callback(ok);
+	}
+};
+
 struct ThreadingRegressionTest : public ScribeUnitTest
 {
 	UnitTestState *s;
@@ -880,6 +962,7 @@ UnitTestState::UnitTestState(ScribeWnd *app, std::function<void(bool)> callback)
 	Tests.Add(new LibraryTest(this));
 	Tests.Add(new ImapResponseTest);
 	Tests.Add(new PreviewHeaderLayoutTest);
+	Tests.Add(new MailTabLayoutTest(this));
 	Tests.Add(new RemoteCalendarDispatchTest(this));
 	Tests.Add(new ThreadingRegressionTest(this));
 	Tests.Add(new ScriptDownloadTest(this));

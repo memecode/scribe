@@ -1969,6 +1969,12 @@ MailUi::MailUi(Mail *item, MailContainer *container) :
 			TabAttachments = Tab->Append(LLoadString(IDS_ATTACHMENTS));
 			TabHeader = Tab->Append(LLoadString(IDS_INTERNETHEADER));
 
+			for (auto page : {TabText, TabHtml, TabAttachments, TabHeader})
+			{
+				if (page)
+					page->GetCss(true)->Padding(LCss::Len(LCss::LenPx, CONTENT_BORDER));
+			}
+
 			if (TabAttachments)
 			{
 				TabAttachments->Append(Attachments = new AttachmentList(IDC_ATTACHMENTS,
@@ -1980,6 +1986,7 @@ MailUi::MailUi(Mail *item, MailContainer *container) :
 
 				if (Attachments)
 				{
+					Attachments->SetPourLargest(true);
 					Attachments->AddColumn(LLoadString(IDS_FILE_NAME), 160);
 					Attachments->AddColumn(LLoadString(IDS_SIZE), 80);
 					Attachments->AddColumn(LLoadString(IDS_MIME_TYPE), 100);
@@ -1996,6 +2003,7 @@ MailUi::MailUi(Mail *item, MailContainer *container) :
 															20));
 				if (Header)
 				{
+					Header->SetPourLargest(true);
 					Header->Sunken(true);
 				}
 			}
@@ -2543,6 +2551,7 @@ bool MailUi::SetDoc(LDocView *v, const char *MimeType)
 			{
 				DeleteObj(TextView);
 				TextView = Txt;
+				TextView->SetPourLargest(true);
 				if (TabText && !TextView->IsAttached())
 					TabText->Append(TextView);
 			}
@@ -2565,6 +2574,7 @@ bool MailUi::SetDoc(LDocView *v, const char *MimeType)
 			{
 				DeleteObj(HtmlView);
 				HtmlView = Html;
+				HtmlView->SetPourLargest(true);
 
 				LCapabilityClient *cc = dynamic_cast<LCapabilityClient*>(v);
 				if (cc)
@@ -2877,8 +2887,6 @@ void MailUi::OnLoad()
 
 		auto TextContent = Item->GetBody();
 		auto HtmlContent = Item->GetHtml();
-
-		Sx = Sy = -1;
 
 		LDocView *DocView = NULL;
 		if (TabText &&
@@ -3698,7 +3706,6 @@ int MailUi::OnNotify(LViewI *Col, const LNotification &n)
 
 	if (dynamic_cast<LPanel*>(Col))
 	{
-		Sx = Sy = -1;
 		OnPosChange();
 		return 0;
 	}
@@ -4086,34 +4093,6 @@ void MailUi::OnDataEntered()
 		// Clear the entry box for the next one
 		Entry->Name("");
 		Entry->Select(-1, -1);
-	}
-}
-
-void MailUi::OnPosChange()
-{	
-	THREAD_UNSAFE();
-
-	LWindow::OnPosChange();
-
-	if (Tab && (Sx != X() || Sy != Y()))
-	{
-		Sx = X();
-		Sy = Y();
-
-		LRect r = Tab->GetCurrent()->GetClient();
-		r.Inset(CONTENT_BORDER, CONTENT_BORDER);
-
-		if (TextView)
-			TextView->SetPos(r, true);
-
-		if (HtmlView)
-			HtmlView->SetPos(r, true);
-
-		if (Attachments)
-			Attachments->SetPos(r, true);
-
-		if (Header)
-			Header->SetPos(r, true);
 	}
 }
 
