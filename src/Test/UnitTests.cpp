@@ -1,6 +1,7 @@
 #ifdef _DEBUG
 
 #include "lgi/common/Lgi.h"
+#include "lgi/common/Mail.h"
 #include "lgi/common/SpellCheck.h"
 #include "lgi/common/RichTextEdit1.h"
 #include "lgi/common/ZlibWrapper.h"
@@ -13,6 +14,7 @@
 #include "Store3Mail3/Mail3.h"
 #include "LoadMailStoreState.h"
 #include "ScribeIpc.h"
+#include "PreviewPanel.h"
 
 extern bool TestImageResizeJobGeneration();
 
@@ -405,6 +407,93 @@ struct RemoteCalendarDispatchTest : public ScribeUnitTest
 	}
 };
 
+static bool TestImapResponse()
+{
+	MailIMap imap;
+	LArray<MailIMap::StrRange> ranges;
+	char progress[] = "* OK [INPROGRESS (\"A0014\" 66 72)] Processed 91%\r\nA0014 OK Fetch completed\r\n";
+	const auto lineLen = (ssize_t)(strstr(progress, "\r\n") - progress + 2);
+
+	char partial[] = "* OK [INPROGRESS (\"A0014\" 66 72)] Processed 91%\r";
+	if (imap.ParseImapResponse(partial, strlen(partial), ranges, 2) != 0 ||
+		imap.ParseImapResponse(progress, strlen(progress), ranges, 2) != lineLen ||
+		ranges.Length() != 2 ||
+		ranges[0].Len() != 2 ||
+		strncmp(progress + ranges[0].Start, "OK", 2) ||
+		strncmp(progress + lineLen, "A0014 OK", 8))
+		return false;
+
+	char fetch[] = "* 1 FETCH (UID 42 BODY[] {5}\r\nhello)\r\nA0014 OK Fetch completed\r\n";
+	const auto fetchLen = (ssize_t)(strstr(fetch, "A0014") - fetch);
+	if (imap.ParseImapResponse(fetch, strlen(fetch), ranges, 2) != fetchLen ||
+		ranges.Length() != 6 ||
+		ranges[5].Len() != 5 ||
+		strncmp(fetch + ranges[5].Start, "hello", 5))
+		return false;
+
+	char bye[] = "* BYE\r\nA0014 OK Fetch completed\r\n";
+	if (imap.ParseImapResponse(bye, strlen(bye), ranges, 2) != 7 ||
+		ranges.Length() != 2 || ranges[1].Len() != 0)
+		return false;
+
+	struct TestSocket : LSocketI
+	{
+		const char *response = "* 1 FETCH (UID 42 BODY[] {5}\r\nhello)\r\n"
+							   "* OK [INPROGRESS (\"A0001\" 66 72)] Processed 91%\r\n"
+							   "A0001 OK Fetch completed\r\n";
+		bool open = true;
+		const char *GetClass() override { return "TestSocket"; }
+		bool GetLocalIp(char *) override { return false; }
+		bool IsOpen() override { return open; }
+		ssize_t Read(void *buffer, ssize_t size, int) override
+		{
+			auto len = std::min(size, (ssize_t)strlen(response));
+			if (!len)
+			{
+				open = false;
+				return -1;
+			}
+			memcpy(buffer, response, len);
+			response += len;
+			return len;
+		}
+		ssize_t Write(const void *, ssize_t size, int) override { return size; }
+	};
+	struct TestImap : MailIMap
+	{
+		void SetSocket(LSocketI *socket) { Socket.Reset(socket); }
+	};
+	TestImap client;
+	client.SetSocket(new TestSocket);
+	bool received = false;
+	LError error;
+	auto callback = [](MailIMap *, uint32_t msg, MailIMap::StrMap &parts, void *data)
+	{
+		auto uid = parts.Find("UID");
+		auto body = parts.Find("BODY[]");
+		*(bool *)data = msg == 1 && uid && body && !strcmp(uid, "42") && !strcmp(body, "hello");
+		return *(bool *)data;
+	};
+	return client.Fetch(true, "42", "UID BODY.PEEK[]", callback, &received, NULL, 5, &error) == 1 &&
+		   received && !error;
+}
+
+struct ImapResponseTest : public ScribeUnitTest
+{
+	void Run(std::function<void(bool)> callback) override
+	{
+		callback(TestImapResponse());
+	}
+};
+
+struct PreviewHeaderLayoutTest : public ScribeUnitTest
+{
+	void Run(std::function<void(bool)> callback) override
+	{
+		callback(LPreviewPanel::TestHeaderLayout());
+	}
+};
+
 struct ThreadingRegressionTest : public ScribeUnitTest
 {
 	UnitTestState *s;
@@ -789,6 +878,8 @@ UnitTestState::UnitTestState(ScribeWnd *app, std::function<void(bool)> callback)
 	// Tests.Add(new LoadMailStore2(this));
 	// Tests.Add(new MimeTreeTest(this));
 	Tests.Add(new LibraryTest(this));
+	Tests.Add(new ImapResponseTest);
+	Tests.Add(new PreviewHeaderLayoutTest);
 	Tests.Add(new RemoteCalendarDispatchTest(this));
 	Tests.Add(new ThreadingRegressionTest(this));
 	Tests.Add(new ScriptDownloadTest(this));

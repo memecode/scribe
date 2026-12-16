@@ -27,6 +27,10 @@ public:
     LMessage::Param OnEvent(LMessage *Msg) override;
 
 	bool CallMethod(const char *Name, LScriptArguments &Arg) override;
+
+	#ifdef _DEBUG
+	static bool TestHeaderLayout();
+	#endif
 };
 
 #endif

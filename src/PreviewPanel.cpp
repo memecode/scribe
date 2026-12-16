@@ -500,39 +500,97 @@ void LPreviewPanel::OnPosChange()
 	int y = 0;
 	LRect c = GetClient();
 
+	if (c.X() <= HEADER_POS * 2 || c.Y() <= HEADER_POS * 2)
+	{
+		if (d->Header) d->Header->Visible(false);
+		if (d->Bar) d->Bar->Visible(false);
+		if (d->TextCtrl) d->TextCtrl->Visible(false);
+		return;
+	}
+
 	if (d->Header)
 	{
-		LRect r(HEADER_POS, HEADER_POS, c.X()-(HEADER_POS<<1), c.Y()-(HEADER_POS<<1));
+		d->Header->Visible(true);
+		LRect r(HEADER_POS, HEADER_POS, c.X()-HEADER_POS-1, c.Y()-HEADER_POS-1);
 		d->Header->SetPos(r);
 		LPoint Size = d->Header->Layout(true);
 		if (Size.y > 0)
 		{
-			/*	This size limit is now implemented as CSS in the HTML itself. */
-			d->HeaderY = Size.y;
+			d->HeaderY = MIN(Size.y, c.Y() - HEADER_POS * 2);
 			if (d->HeaderY != r.Y())
 			{
-				r.Set(HEADER_POS, HEADER_POS, c.X()-(HEADER_POS<<1), HEADER_POS+d->HeaderY-1);
+				r.Set(HEADER_POS, HEADER_POS, c.X()-HEADER_POS-1, HEADER_POS+d->HeaderY-1);
 				d->Header->SetPos(r);
 			}
 		}
 
-		y += r.Y();
+		y = r.y2 + 1;
 	}
 	
 	if (d->Bar)
 	{
 		LRect r(0, y, c.X()-1, y + d->Bar->Y() - 1);
 		d->Bar->SetPos(r);
+		d->Bar->Visible(true);
 		y += d->Bar->Y();
 	}
 
 	if (d->TextCtrl)
 	{
-		LRect r(0, y, c.X()-1, c.Y()-1);
-		d->TextCtrl->SetPos(r);
-		d->TextCtrl->Visible(true);
+		if (y < c.Y())
+		{
+			LRect r(0, y, c.X()-1, c.Y()-1);
+			d->TextCtrl->SetPos(r);
+			d->TextCtrl->Visible(true);
+		}
+		else
+			d->TextCtrl->Visible(false);
 	}
 }
+
+#ifdef _DEBUG
+bool LPreviewPanel::TestHeaderLayout()
+{
+	LWindow window;
+	if (!window.Attach(nullptr))
+		return false;
+
+	LPreviewPanel panel(nullptr);
+	LRect bounds(0, 0, 319, 119);
+	panel.SetPos(bounds);
+	if (!panel.Attach(&window))
+		return false;
+
+	panel.d->Header = new Html1::LHtml(100, 0, 0, 320, 120);
+	if (!panel.d->Header->Attach(&panel))
+		return false;
+	panel.d->Header->Name("<html><body>"
+		"One<br>Two<br>Three<br>Four<br>Five<br>Six<br>Seven<br>Eight<br>"
+		"Nine<br>Ten<br>Eleven<br>Twelve<br>Thirteen<br>Fourteen<br>"
+		"</body></html>");
+
+	panel.d->TextCtrl = new Html1::LHtml(101, 0, 0, 320, 120);
+	if (!panel.d->TextCtrl->Attach(&panel))
+		return false;
+
+	panel.OnPosChange();
+	LRect client = panel.GetClient();
+	LRect header = panel.d->Header->GetPos();
+	auto content = panel.d->Header->Layout();
+	if (content.y <= client.Y() || header.y2 > client.y2 ||
+		header.x2 > client.x2 || panel.d->TextCtrl->Visible())
+		return false;
+
+	bounds.y2 = 599;
+	panel.SetPos(bounds);
+	client = panel.GetClient();
+	header = panel.d->Header->GetPos();
+	auto body = panel.d->TextCtrl->GetPos();
+	return header.y2 <= client.y2 && header.Y() < client.Y() &&
+		   panel.d->TextCtrl->Visible() && body.y1 == header.y2 + 1 &&
+		   body.y2 == client.y2;
+}
+#endif
 
 bool AttachViewToPanel(LDocView *v, void *p)
 {
