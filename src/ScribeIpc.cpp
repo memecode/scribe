@@ -8,7 +8,7 @@ struct ScribeIpcPriv
 };
 
 ///////////////////////////////////////////////////////////////
-bool ScribeIpc::Request::GetOption(const char *name, LString *value = nullptr) const
+bool ScribeIpc::Request::GetOption(const char *name, LString *value) const
 {
 	return false;
 }
