@@ -17,6 +17,13 @@
 #include "ScribeIpc.h"
 #include "PreviewPanel.h"
 
+#ifdef min // win build fix
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
+
 extern bool TestImageResizeJobGeneration();
 
 static bool TestEventSinkGeneration()
